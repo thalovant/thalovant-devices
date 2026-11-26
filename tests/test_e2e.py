@@ -75,7 +75,8 @@ class EndToEndTests(unittest.TestCase):
         self.sat = FakeSatellite()
         self.sat.endpoint(self.control_path)
         self.face = VirtualFaceplate()
-        cfg, problems = config.validate({"mark1": {"port": self.face.url, "mouth": {"idle": "clock"}}})
+        # The daemon here reads the real clock, and at night an idle clock is dark: no night in this test.
+        cfg, problems = config.validate({"mark1": {"port": self.face.url, "mouth": {"idle": "clock"}, "night": {"enabled": False}}})
         self.assertEqual(problems, [])
         self.service = Mark1Service(cfg.mark1, self.state_path, self.control_path,
                                     opener=lambda: open_serial(self.face.url, 9600),
