@@ -1,0 +1,986 @@
+"""What the Mark 1's eyes and mouth should show, decided from what the satellite is doing.
+
+Each tick the director reads the satellite's state and works out a *plan*: what the eyes look
+like and what the mouth shows. A plan is a small value, so "has anything changed?" is a
+comparison, and only a change is sent to the faceplate. Time-based things (a text scrolling, a
+mouth following the voice, a blink, an alarm's pulse) are animators that run beside the plan and
+send what they must.
+
+What each part of the faceplate says:
+
+    eyes    brand blue, open       waiting for the wake word
+            cyan, open             heard the wake word, listening
+            violet, squinting      thinking
+            brand blue, open       speaking
+            amber                  the hub is out of reach, or the satellite is down
+            blinking yellow        something is waiting (an unread notification)
+            pulsing amber          an alarm or a timer is ringing
+            bars (0 to 11)         the volume, for a moment, when it changes
+            spinning               the satellite is starting
+    mouth   nothing / the time     idle (as configured)
+            a wavy line            listening
+            a dot going to and fro thinking
+            lips                   speaking, following the voice's own timeline when there is one
+            scrolling text         a notification, a card's title, a short reply, an alarm's label
+            the temperature        a weather card, with its icon
+
+The faceplate forgets everything when it resets (it does so on a brown-out, and when its serial
+port is opened). The link reports every start, and the director then draws everything again.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import random
+import time
+from collections import deque
+from datetime import datetime
+from typing import Any, Callable, Deque, Dict, List, NamedTuple, Optional, Tuple
+
+from .. import indicator
+from ..state import Snapshot
+from .info import Weather, date_text
+from . import glyphs, protocol
+from .bitmap import Bitmap
+from .speechsync import SpeechSync
+
+log = logging.getLogger("thalovant.devices.mark1.director")
+
+Rgb = Tuple[int, int, int]
+
+BRAND: Rgb = (125, 143, 255)
+CYAN: Rgb = (26, 199, 255)
+VIOLET: Rgb = (133, 71, 242)
+AMBER: Rgb = (255, 128, 15)
+YELLOW: Rgb = (255, 199, 31)
+RED: Rgb = (255, 13, 13)
+DARK: Rgb = (0, 0, 0)
+GREY: Rgb = (70, 65, 69)            # what Mycroft's own units turn to when they shut down
+
+#: A waiting notification: the eyes are lit for this long, dark for this long (the same beat as the AIY lamps).
+NOTIFY_HALF_PERIOD = indicator.NOTIFY_HALF_PERIOD
+#: After the satellite process has not been seen, the eyes spin ("starting") for this long, not "down".
+STARTUP_GRACE = 90.0
+#: The wait, after the port opens, for the Arduino's own "Connected" banner before drawing anyway.
+BOOT_WAIT = 2.5
+BOOT_SETTLE = 0.6
+#: Notifications and cards wait this long for the mouth to be free, then are dropped.
+QUEUE_TTL = 90.0
+MAX_QUEUE = 4
+#: Replies of this many characters or fewer are shown when `messages.replies` is "short".
+SHORT_REPLY = 24
+#: The eyes of a muted microphone.
+MUTED_RED = (255, 0, 0)
+#: How long the lips stay closed waiting for a satellite that describes its speech, before the generic movement
+#: takes over: the answer is still being synthesised, and a mouth that talks before there is sound looks wrong.
+SILENT_WAIT = 8.0
+CLOSED_LIPS = 4
+#: The mouth shapes of a generic talking movement, at FLAP_HZ shapes a second.
+FLAP = (2, 0, 3, 4, 2, 6, 0, 5, 4, 3, 2, 4)
+FLAP_HZ = 7.0
+VISEME_MIN_GAP = 0.06
+#: A smile when a conversation ends, as people close one.
+SMILE_SECONDS = 1.2
+#: A person at rest blinks fifteen to twenty times a minute, unevenly: mostly every two to five seconds, sometimes
+#: after a long stare, now and then twice in a row.
+BLINK_MEDIAN = 3.4
+BLINK_SPREAD = 0.45                  # of the logarithm: a long tail towards the stare, none towards a flutter
+BLINK_LIMITS = (1.6, 9.0)
+DOUBLE_BLINK_SHARE = 0.12
+DOUBLE_BLINK_GAP = 0.45              # the firmware's blink takes about this long
+#: A glance to one side, only while nothing is going on.
+GLANCE_RANGE = (25.0, 80.0)
+GLANCE_SECONDS = 1.4
+PULSE_PERIOD = 1.1
+PULSE_EVERY = 0.2
+#: The faceplate's own menu blanks the mouth when it closes and does not say so: a picture that is meant to
+#: stay is drawn again this often (drawing over itself does not flash).
+REASSERT_SECONDS = 45.0
+#: A reply that no turn of speech followed within this long is shown anyway (a typed question, a muted speaker).
+REPLY_WAIT = 3.0
+#: After the menu's reboot or shutdown the face is left alone this long; a system that is still up then is not going down.
+GOODBYE_SECONDS = 90.0
+#: A brightness the faceplate reports within this many seconds of one we sent is our own echo.
+ECHO_WINDOW = 4.0
+
+
+class EyesPlan(NamedTuple):
+    color: Rgb
+    level: int
+    #: "open", "narrow", "spin", "pulse" or "volume"
+    mode: str = "open"
+    volume: int = 0
+
+
+class TextItem:
+    """Text to scroll across the mouth, in the pieces that fit a line."""
+
+    _serial = 0
+
+    def __init__(self, text: str, *, source: str, repeat: int = 1, loop: bool = False, queued_at: float = 0.0) -> None:
+        TextItem._serial += 1
+        self.serial = TextItem._serial
+        self.text = text
+        self.chunks = protocol.chunk_text(text)
+        self.source = source
+        self.repeat_left = max(1, repeat)
+        self.loop = loop
+        self.queued_at = queued_at
+        self.index = 0
+        self.until = 0.0
+        self.started = False
+
+
+class System:
+    """What the faceplate's menu may do to this computer. Replaceable, so that tests touch nothing."""
+
+    def reboot(self) -> None:
+        self._run(["systemctl", "reboot"])
+
+    def shutdown(self) -> None:
+        self._run(["systemctl", "poweroff"])
+
+    def ssh(self, enable: bool) -> None:
+        self._run(["systemctl", "enable" if enable else "disable", "--now", "ssh"])
+
+    def run(self, command: str) -> None:
+        import shlex
+
+        # As a transient unit of its own, so that it is not confined by this daemon's read-only filesystem.
+        self._run(["systemd-run", "--no-block", "--collect", "--quiet"] + shlex.split(command))
+
+    @staticmethod
+    def _run(argv: List[str]) -> None:
+        import subprocess
+
+        import threading
+
+        try:
+            child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except OSError as error:
+            log.error("could not run %s: %s", argv[0], error)
+            return
+
+        def reap() -> None:
+            code = child.wait()
+            if code:
+                log.error("%s exited with status %d", argv[0], code)
+
+        threading.Thread(target=reap, name="menu-command", daemon=True).start()
+
+
+class Director:
+    def __init__(self, cfg: Any, link: Any, actions: Any, *, now: Callable[[], float] = time.monotonic,
+                 local_time: Callable[[], datetime] = datetime.now, rng: Optional[random.Random] = None,
+                 sync: Optional[SpeechSync] = None, system: Optional[System] = None,
+                 load_level: Optional[Callable[[], Optional[int]]] = None,
+                 save_level: Optional[Callable[[int], None]] = None) -> None:
+        self.cfg = cfg
+        self.link = link
+        self.actions = actions
+        self._now = now
+        self._local = local_time
+        self._rng = rng or random.Random()
+        self.sync = sync
+        self.system = system or System()
+        self._save_level = save_level or (lambda level: None)
+        saved = load_level() if load_level else None
+        self.user_level: int = saved if isinstance(saved, int) and 1 <= saved <= 30 else int(cfg.eyes.level)
+        self.started = now()
+        # the link
+        self._ready_at: Optional[float] = None
+        self._force_redraw = True
+        self.firmware: Optional[str] = None
+        # what is on the faceplate now
+        self._eyes: Optional[EyesPlan] = None
+        self._mouth: Optional[tuple] = None
+        # satellite edges
+        self._seeded = False
+        self._prev_state = "down"
+        self._prev_state_serial = -1
+        self._seen_cards: set = set()
+        self._seen_notes: set = set()
+        self._last_reply_at = 0.0
+        self._pending_reply: Optional[Tuple[float, str, float]] = None      # (written at, text, first seen)
+        self._saw_speaking = False
+        self.mic_muted = False                   # the daemon says; the face shows it
+        self._ringing = False
+        self._spoken = ""                        # the reply the mouth is saying
+        self._speak_since = 0.0
+        self._heard_sync = False
+        #: What the idle mouth shows in turn (`mouth.idle: info`); the daemon gives it a way to ask the weather.
+        self.weather = Weather(None, question=cfg.info.question, every_minutes=cfg.info.weather_every_minutes,
+                               monotonic=now)
+        self._info_since = now()
+        self._spoke = False
+        self._smile_until = 0.0
+        self._reply_before_turn = 0.0
+        self._mouth_drawn_at = 0.0
+        self._last_track = ""
+        self._prev_ringing: Optional[str] = None
+        # text
+        self._text: Optional[TextItem] = None
+        self._queue: Deque[TextItem] = deque()
+        self._alarm_item: Optional[TextItem] = None
+        # transient overrides
+        self._clock_until = 0.0
+        self._vol_percent: Optional[int] = None
+        self._vol_until = 0.0
+        self._vol_seen: Optional[int] = None
+        self._card_first_seen: Dict[Any, float] = {}
+        # animators
+        self._next_blink = now() + self._blink_delay()
+        self._double_blink = False
+        self._next_glance = now() + self._rng.uniform(*GLANCE_RANGE)
+        self._unlook: Optional[Tuple[float, str]] = None
+        self._shape_sent: Optional[int] = None
+        self._shape_at = 0.0
+        self._pulse_at = 0.0
+        self._notify_since, self._notify_lit = 0.0, True
+        self._level_sent: Deque[Tuple[float, int]] = deque(maxlen=64)
+        self._script: List[Tuple[float, Callable[[], None]]] = []
+        self._suspend_until = 0.0
+        self.log: Deque[str] = deque(maxlen=50)
+
+    # ------------------------------------------------------------------------------------------
+    # what the faceplate tells us
+    # ------------------------------------------------------------------------------------------
+
+    def handle(self, kind: str, event: Any, now: float) -> None:
+        if kind == "connect":
+            self._ready_at = now + BOOT_WAIT
+            self._force_redraw = True
+        elif kind == "boot":
+            self.firmware = event.value
+            self._ready_at = now + BOOT_SETTLE
+            self._force_redraw = True
+        elif kind == "version":
+            self.firmware = event.value
+        elif kind == "disconnect":
+            self._ready_at = None
+        elif kind == protocol.BUTTON:
+            if self.cfg.buttons.enabled:
+                # Muted, a turn would hear nothing: a press only silences what rings or talks.
+                if self.mic_muted and not self._ringing:
+                    self.actions.stop()
+                else:
+                    self.actions.press()
+        elif kind in (protocol.VOLUME_UP, protocol.VOLUME_DOWN):
+            if self.cfg.buttons.enabled:
+                self._knob(+1 if kind == protocol.VOLUME_UP else -1, now)
+        elif kind == protocol.BRIGHTNESS:
+            self._brightness_reported(int(event.value), now)
+        elif kind == protocol.MENU:
+            self._menu(event.value, now)
+
+    def _knob(self, direction: int, now: float) -> None:
+        step = int(self.cfg.volume.step)
+        known = self._vol_percent if self._vol_percent is not None else 50
+        self._vol_percent = max(0, min(100, known + direction * step))
+        self._vol_until = now + float(self.cfg.volume.show_seconds)
+        self.actions.volume(direction * step)
+
+    def _brightness_reported(self, level: int, now: float) -> None:
+        # The faceplate prints a brightness whenever it changes, ours included. Only one we did not send
+        # is somebody turning the knob in the faceplate's own menu ("ILLUM").
+        if any(sent == level and now - at <= ECHO_WINDOW for at, sent in self._level_sent):
+            return
+        if self._night():
+            # The knob in the menu at night moves the dimmed level, not the day's: keeping it would leave the
+            # eyes dim all next morning. The plan puts the night level back.
+            pass
+        elif 1 <= level <= 30 and level != self.user_level:
+            self.user_level = level
+            self._save_level(level)
+            log.info("the brightness was set to %d from the faceplate's menu", level)
+        if self._eyes is not None:
+            self._eyes = self._eyes._replace(level=level)
+
+    def _menu(self, choice: str, now: float) -> None:
+        menu = self.cfg.menu
+        log.info("faceplate menu: %s", choice)
+        if choice in ("reboot", "shutdown"):
+            if not (menu.reboot if choice == "reboot" else menu.shutdown):
+                self.offer_text("NOT ALLOWED", source="menu", now=now)
+                return
+            self._goodbye(now)
+            (self.system.reboot if choice == "reboot" else self.system.shutdown)()
+        elif choice in ("ssh_on", "ssh_off"):
+            if not menu.ssh:
+                self.offer_text("NOT ALLOWED", source="menu", now=now)
+                return
+            self.system.ssh(choice == "ssh_on")
+            self.offer_text("SSH ON" if choice == "ssh_on" else "SSH OFF", source="menu", now=now)
+        elif choice == "wifi":
+            if menu.wifi_command:
+                self._run_command(menu.wifi_command)
+            else:
+                self.offer_text("WIFI SETUP IS NOT SET UP", source="menu", now=now)
+        elif choice == "factory_reset":
+            if menu.factory_reset_command:
+                self._run_command(menu.factory_reset_command)
+            else:
+                self.offer_text("NOT SUPPORTED", source="menu", now=now)
+        elif choice == "demo":
+            self.demo(now)
+
+    def _run_command(self, command: str) -> None:
+        try:
+            self.system.run(command)
+        except (ValueError, OSError) as error:
+            log.error("could not run %r: %s", command, error)
+
+    def _goodbye(self, now: float) -> None:
+        """Grey eyes going round and a dark mouth, as Mycroft's own units do on the way down."""
+        self.link.drop_pending()
+        self.link.send(protocol.eyes_color(GREY))
+        self.link.send(protocol.eyes_spin(12000))
+        self.link.send("mouth.reset")
+        self._suspend_until = now + GOODBYE_SECONDS
+
+    # ------------------------------------------------------------------------------------------
+    # asking for something to be shown (the control socket, the menu, the tests)
+    # ------------------------------------------------------------------------------------------
+
+    def offer_text(self, text: str, *, source: str, now: Optional[float] = None, repeat: Optional[int] = None) -> bool:
+        now = self._now() if now is None else now
+        shown = protocol.sanitize_text(protocol.shorten(text, int(self.cfg.messages.max_chars)))
+        if not shown:
+            return False
+        item = TextItem(shown, source=source, repeat=repeat or int(self.cfg.messages.repeat), queued_at=now)
+        self._queue.append(item)
+        while len(self._queue) > MAX_QUEUE:
+            self._queue.popleft()
+        return True
+
+    def show_time(self, seconds: Optional[float] = None, now: Optional[float] = None) -> None:
+        now = self._now() if now is None else now
+        self._clock_until = now + float(seconds if seconds is not None else self.cfg.clock.show_seconds)
+
+    def demo(self, now: float) -> None:
+        """A short show of everything: colours, a squint, the volume bars, a message and the time."""
+        steps: List[Tuple[float, Callable[[], None]]] = []
+        send = self.link.send
+        t = 0.0
+        for colour in (RED, AMBER, YELLOW, (0, 255, 0), CYAN, BRAND):
+            steps.append((t, lambda c=colour: send(protocol.eyes_color(c))))
+            t += 0.5
+        steps.append((t, lambda: send(protocol.eyes_anim("blink", "b"))))
+        steps.append((t + 0.8, lambda: send(protocol.eyes_anim("narrow", "b"))))
+        steps.append((t + 1.8, lambda: send(protocol.eyes_anim("widen", "b"))))
+        t += 3.0
+        for level in (2, 5, 8, 11):
+            steps.append((t, lambda n=level: send(protocol.eyes_volume(n))))
+            t += 0.5
+        steps.append((t, lambda: send("eyes.reset")))
+        steps.append((t + 0.3, lambda: [send(line) for line in protocol.text_lines("HELLO, I AM THALOVANT")]))
+        t += 8.0
+        steps.append((t, lambda: send("mouth.reset")))
+        steps.append((t + 0.2, lambda: [send(line) for line in protocol.icon_lines(
+            glyphs.time_face(self._local().hour, self._local().minute, twelve=self._twelve_hour()))]))
+        t += 4.0
+        steps.append((t, lambda: send("mouth.reset")))
+        self._script = [(now + at, fn) for at, fn in steps]
+        self._suspend_until = now + t + 0.5
+
+    # ------------------------------------------------------------------------------------------
+    # the tick
+    # ------------------------------------------------------------------------------------------
+
+    def tick(self, snap: Snapshot, now: float) -> None:
+        self._observe(snap, now)
+        if not self._ready(now):
+            return
+        if self._script:
+            self._run_script(now)
+            return
+        if now < self._suspend_until:
+            return
+        if self._suspend_until and now >= self._suspend_until:
+            self._suspend_until = 0.0
+            self._force_redraw = True
+        if self._force_redraw:
+            self._eyes = None
+            self._mouth = None
+            self._force_redraw = False
+            self.link.send("system.version")
+        self._admit_text(snap, now)
+        self._apply_eyes(self._eyes_plan(snap, now), now)
+        self._apply_mouth(self._mouth_plan(snap, now), now)
+        self._animate(snap, now)
+
+    def _ready(self, now: float) -> bool:
+        return bool(self.link.connected) and self._ready_at is not None and now >= self._ready_at
+
+    def _run_script(self, now: float) -> None:
+        due = [item for item in self._script if item[0] <= now]
+        self._script = [item for item in self._script if item[0] > now]
+        for _at, fn in due:
+            fn()
+        if not self._script:
+            self._force_redraw = True
+
+    # ------------------------------------------------------------------------------------------
+    # noticing what changed in the satellite
+    # ------------------------------------------------------------------------------------------
+
+    def _twelve_hour(self, snap: Optional[Snapshot] = None) -> bool:
+        style = self.cfg.clock.style
+        if style != "auto":
+            return style == "12h"
+        if snap is not None and snap.clock in ("full", "half"):
+            return snap.clock == "half"
+        return False
+
+    def _conv_state(self, snap: Snapshot, now: float) -> str:
+        if snap.state == "thinking" and self.weather.asking(now):
+            return "listening"           # our own quiet weather question is not a conversation
+        if not snap.alive and now - self.started < STARTUP_GRACE:
+            return "starting"            # the satellite takes a minute to come up; that is not an outage
+        return snap.state
+
+    def _alarm_active(self, snap: Snapshot) -> bool:
+        return snap.alarm_ringing is not None and not snap.alarm_paused
+
+    def _observe(self, snap: Snapshot, now: float) -> None:
+        if not snap.alive:
+            self._prev_state = snap.state
+            return
+        # A turn begins: the reply on file now is the last turn's, not what the mouth will be saying.
+        if snap.state != self._prev_state and (snap.state == "hearing" or
+                                               (snap.state == "thinking" and self._prev_state != "hearing")):
+            self._reply_before_turn = snap.reply_at
+        if snap.state != self._prev_state:
+            if self._prev_state == "speaking":
+                self._spoke = True
+                self._next_blink = min(self._next_blink, now + 0.15)       # a blink closes what was said
+            elif self._prev_state == "listening" and snap.state == "hearing":
+                self._next_blink = min(self._next_blink, now + 0.25)       # and one takes in what is asked
+            if snap.state == "listening" and self._spoke:
+                self._spoke = False
+                self._smile_until = now + SMILE_SECONDS
+        if not self._seeded:
+            # What was already there when this daemon started is history, not news.
+            self._seeded = True
+            self._seen_notes = {_ident(n.get("id")) for n in snap.notifications}
+            if snap.card:
+                key = (_ident(snap.card.get("id")), _ident(snap.card.get("shown_at")))
+                self._seen_cards.add(key)
+                self._card_first_seen[key] = now        # a weather card that was up at start-up is shown as long as any other
+            self._last_reply_at = snap.reply_at
+            self._vol_seen = snap.volume_percent
+            self._vol_percent = snap.volume_percent
+            self._last_track = self._track_of(snap)
+            self._prev_ringing = None
+        else:
+            self._observe_news(snap, now)
+        self._prev_state = snap.state
+
+    def _track_of(self, snap: Snapshot) -> str:
+        playing = snap.now_playing
+        if playing and playing.get("state") == "playing":
+            return "%s|%s" % (playing.get("id", ""), playing.get("title", ""))
+        return ""
+
+    def _observe_news(self, snap: Snapshot, now: float) -> None:
+        cfg = self.cfg.messages
+        # an alarm starting or ending
+        ringing = snap.alarm_ringing
+        key = None if ringing is None else str(ringing.get("id", "ring"))
+        if key != self._prev_ringing:
+            if ringing is not None:
+                label = str(ringing.get("label") or "").strip()
+                kind = str(ringing.get("kind") or "alarm")
+                words = label or {"timer": "TIMER", "reminder": "REMINDER"}.get(kind, "ALARM")
+                text = protocol.sanitize_text(words) or "ALARM"
+                self._alarm_item = TextItem(text, source="alarm", loop=True)
+            else:
+                self._alarm_item = None
+            self._prev_ringing = key
+        # volume changed by somebody else (the app, the hub, a spoken "louder")
+        if snap.volume_percent is not None:
+            shown = snap.volume_percent            # what is heard: 0 when muted
+            if self._vol_seen is not None and shown != self._vol_seen:
+                self._vol_percent = shown
+                self._vol_until = now + float(self.cfg.volume.show_seconds)
+            elif self._vol_until <= now:
+                self._vol_percent = shown
+            self._vol_seen = shown
+        # a new notification
+        if cfg.notifications:
+            for note in snap.notifications:
+                ident = _ident(note.get("id"))
+                if ident in self._seen_notes:
+                    continue
+                self._seen_notes.add(ident)
+                if note.get("read"):
+                    continue
+                title = str(note.get("title") or "")
+                body = str(note.get("body") or "")
+                self.offer_text("%s: %s" % (title, body) if title and body else (title or body), source="notification", now=now)
+        # a new card
+        if cfg.cards and snap.card:
+            card_key = (_ident(snap.card.get("id")), _ident(snap.card.get("shown_at")))
+            if card_key not in self._seen_cards:
+                self._seen_cards.add(card_key)
+                own = self.weather.asking(now)
+                figures = self._card_weather(snap.card)
+                if figures is not None:
+                    self.weather.heard(figures[0], figures[1], now)
+                self._card_first_seen[card_key] = float("-inf") if own else now
+                if figures is None and not own:             # our own question never puts words on the mouth
+                    text = card_text(snap.card)
+                    if text:
+                        self.offer_text(text, source="card", now=now)
+        # a track started
+        track = self._track_of(snap)
+        if track and track != self._last_track and snap.now_playing:
+            artist = str(snap.now_playing.get("artist") or "")
+            title = str(snap.now_playing.get("title") or "")
+            self.offer_text(" - ".join(x for x in (artist, title) if x), source="music", now=now, repeat=1)
+        self._last_track = track
+        # What was said is shown when it has been spoken, if it is short enough to read at a glance. The
+        # satellite writes the reply and then (a moment later, in another write) says it is speaking, so a
+        # reply is kept until the speech it belongs to is over, and not judged by the state at the instant it
+        # is first seen.
+        if self.weather.asking(now) and snap.reply_at > self._last_reply_at:
+            self._last_reply_at = snap.reply_at          # not said to anybody: nothing to read
+        if snap.reply_at > self._last_reply_at and (self._pending_reply is None or self._pending_reply[0] != snap.reply_at):
+            self._pending_reply = (snap.reply_at, snap.reply, now)
+            self._saw_speaking = snap.state == "speaking"
+        if snap.state == "speaking":
+            self._saw_speaking = True
+        if self._pending_reply is not None:
+            at, text, first_seen = self._pending_reply
+            over = self._saw_speaking and snap.state != "speaking"
+            never_spoken = not self._saw_speaking and now - first_seen >= REPLY_WAIT and snap.state != "speaking"
+            if over or never_spoken:
+                self._pending_reply = None
+                self._last_reply_at = at
+                mode = cfg.replies
+                if mode != "off" and text:
+                    if mode == "all" or len(protocol.sanitize_text(text)) <= SHORT_REPLY:
+                        self.offer_text(text, source="reply", now=now, repeat=1)
+
+    # ------------------------------------------------------------------------------------------
+    # the plan
+    # ------------------------------------------------------------------------------------------
+
+    def _night(self) -> bool:
+        night = self.cfg.night
+        if not night.enabled:
+            return False
+        local = self._local()
+        minutes = local.hour * 60 + local.minute
+        start = int(night.start[:2]) * 60 + int(night.start[3:])
+        end = int(night.end[:2]) * 60 + int(night.end[3:])
+        if start == end:
+            return False
+        return (start <= minutes < end) if start < end else (minutes >= start or minutes < end)
+
+    def _base_level(self) -> int:
+        return min(self.user_level, int(self.cfg.night.eyes_level)) if self._night() else self.user_level
+
+    def _eyes_plan(self, snap: Snapshot, now: float) -> EyesPlan:
+        base = self._base_level()
+        colour = tuple(self.cfg.eyes.color)
+        state = self._conv_state(snap, now)
+        self._ringing = self._alarm_active(snap)
+        if self._ringing:
+            return EyesPlan(AMBER, base, "pulse")
+        if self.mic_muted:
+            # Solid red, open and still blinking; the volume knob keeps its bar.
+            if now < self._vol_until and self._vol_percent is not None:
+                return EyesPlan(MUTED_RED, base, "volume", self._volume_bars())
+            return EyesPlan(MUTED_RED, base, "open")
+        mode = "open"
+        if state == "starting":
+            colour, mode = colour, "spin"
+        elif state == "down":
+            colour, base = AMBER, min(base, 6)
+        elif state == "hearing":
+            colour = CYAN
+        elif state == "thinking":
+            colour, mode = VIOLET, "narrow"
+        elif state == "speaking":
+            pass
+        else:   # listening for the wake word
+            if snap.hub_connected is False:
+                colour = AMBER
+            elif snap.unread > 0 and self.cfg.messages.notifications:
+                colour, mode = YELLOW, "notify"
+        if now < self._vol_until and self._vol_percent is not None and mode != "spin":
+            return EyesPlan(colour, base, "volume", self._volume_bars())
+        return EyesPlan(colour, base, mode)
+
+    def _volume_bars(self) -> int:
+        return max(0, min(11, int(round((self._vol_percent or 0) * 11 / 100.0))))
+
+    def _admit_text(self, snap: Snapshot, now: float) -> None:
+        """Start the next queued text when the mouth is free for it."""
+        if self._text is not None:
+            if snap.busy or self._alarm_active(snap):
+                self._text = None            # a conversation takes the mouth; the text is not worth interrupting it for
+            return
+        while self._queue and now - self._queue[0].queued_at > QUEUE_TTL:
+            self._queue.popleft()
+        if self._queue and not snap.busy and not self._alarm_active(snap) and self._conv_state(snap, now) == "listening":
+            self._text = self._queue.popleft()
+
+    def _card_weather(self, card: Dict[str, Any]) -> Optional[Tuple[str, str]]:
+        """(temperature, icon) of a weather card: the plain kind, or the weather skill's laid-out forecast
+        (`kind: layout`, `id: weather`, its figures under `data`)."""
+        if card.get("kind") == "weather":
+            source, icon = card.get("figures"), card.get("icon")
+        elif card.get("kind") == "layout" and card.get("id") == "weather" and isinstance(card.get("data"), dict):
+            data = card["data"]
+            source = data if data.get("temperature") not in (None, "") else data.get("figures")
+            icon = data.get("icon") or card.get("icon")
+        else:
+            return None
+        temperature = protocol.temperature_text(source.get("temperature")) if isinstance(source, dict) else None
+        if temperature is None:
+            return None
+        return temperature, icon if isinstance(icon, str) else ""
+
+    def _mouth_plan(self, snap: Snapshot, now: float) -> tuple:
+        state = self._conv_state(snap, now)
+        if self._alarm_active(snap) and self._alarm_item is not None:
+            return ("text", self._alarm_item.serial)
+        if self.mic_muted and state != "speaking":
+            # Zipped lips, unless there is something to read.
+            return ("text", self._text.serial) if self._text is not None else ("icon", "muted")
+        if state == "hearing":
+            return ("listen",)
+        if state == "thinking":
+            return ("think",)
+        if state == "speaking":
+            return ("speak",)
+        if self._text is not None:
+            return ("text", self._text.serial)
+        if now < self._clock_until:
+            return ("clock",) + self._clock_key(snap)
+        if snap.card and self.cfg.messages.cards:
+            weather = self._card_weather(snap.card)
+            if weather is not None:
+                key = (_ident(snap.card.get("id")), _ident(snap.card.get("shown_at")))
+                first = self._card_first_seen.get(key, now)
+                if now - first <= 120.0:
+                    return ("weather", weather[0], weather[1])
+        if state in ("down",) :
+            return ("icon", "warning")
+        if state == "starting":
+            return ("blank",)
+        if snap.hub_connected is False:
+            return ("icon", "offline")
+        if state == "listening" and now < self._smile_until and self.cfg.mouth.smile_after:
+            return ("smile",)
+        idle = self.cfg.mouth.idle
+        night_quiet = self._night() and not self.cfg.night.clock
+        if idle == "info" and not night_quiet:
+            return self._info_plan(snap, now)
+        if idle == "clock" and not night_quiet:
+            return ("clock",) + self._clock_key(snap)
+        if snap.now_playing and snap.now_playing.get("state") == "playing":
+            return ("icon", "music")
+        if snap.unread > 0 and self.cfg.messages.notifications:
+            return ("icon", "mail")
+        if idle == "smile" and not night_quiet:
+            return ("smile",)
+        return ("blank",)
+
+    def _info_plan(self, snap: Snapshot, now: float) -> tuple:
+        """The time, the date and the temperature, one after the other."""
+        weather = self.weather.current(now)
+        pages = [(float(self.cfg.info.time_seconds), ("clock",) + self._clock_key(snap)),
+                 (float(self.cfg.info.date_seconds), ("date", date_text(self._local()))),
+                 (float(self.cfg.info.weather_seconds) if weather else 0.0,
+                  ("weather",) + weather if weather else ("blank",))]
+        total = sum(seconds for seconds, _ in pages)
+        if total <= 0:
+            return ("blank",)
+        at = (now - self._info_since) % total
+        for seconds, plan in pages:
+            if at < seconds:
+                return plan
+            at -= seconds
+        return pages[0][1]
+
+    def _clock_key(self, snap: Snapshot) -> tuple:
+        local = self._local()
+        return (local.hour, local.minute, self._twelve_hour(snap))
+
+    # ------------------------------------------------------------------------------------------
+    # applying a plan: only what changed
+    # ------------------------------------------------------------------------------------------
+
+    def _apply_eyes(self, plan: EyesPlan, now: float) -> None:
+        prev = self._eyes
+        if prev == plan:
+            return
+        if prev is not None and plan.mode == "pulse" and prev.mode == "pulse" and prev.color == plan.color:
+            return                                  # the pulse animator owns the level while it pulses
+        send = self.link.send
+        if prev is None:
+            if plan.mode != "spin":
+                send("eyes.reset")            # a faceplate that has just started is spinning its boot animation
+        elif prev.mode in ("spin", "volume") and plan.mode != prev.mode:
+            send("eyes.reset")
+        # Blinking leaves the colour alternating with dark, so going into it and out of it always says the colour.
+        blinking = plan.mode == "notify", prev is not None and prev.mode == "notify"
+        if prev is None or prev.color != plan.color or blinking[0] != blinking[1]:
+            send(protocol.eyes_color(plan.color))
+        if blinking[0] and not blinking[1]:
+            self._notify_since, self._notify_lit = now, True
+        if prev is None or prev.level != plan.level:
+            self._send_level(plan.level, now)
+        before = prev.mode if prev else None
+        if plan.mode != before or (plan.mode == "volume" and prev is not None and prev.volume != plan.volume):
+            if plan.mode == "spin":
+                send(protocol.eyes_spin())
+            elif plan.mode == "narrow":
+                send(protocol.eyes_anim("narrow", "b"))
+            elif plan.mode == "volume":
+                send(protocol.eyes_volume(plan.volume), key="eyes.volume")
+            elif plan.mode == "open" and before == "narrow":
+                send(protocol.eyes_anim("widen", "b"))
+        self._eyes = plan
+
+    def _send_level(self, level: int, now: float) -> None:
+        level = max(1, min(30, int(level)))
+        self._level_sent.append((now, level))
+        self.link.send(protocol.eyes_level(level), key="eyes.level")
+
+    def _apply_mouth(self, plan: tuple, now: float) -> None:
+        if plan == self._mouth:
+            return
+        send = self.link.send
+        self.link.drop_pending("mouth.")
+        self.link.drop_pending("weather.")
+        kind = plan[0]
+        if kind == "blank":
+            send("mouth.reset")
+        elif kind == "listen":
+            send("mouth.listen")
+        elif kind == "think":
+            send("mouth.think")
+        elif kind == "date":
+            send("mouth.reset")
+            send("mouth.text=" + plan[1])
+        elif kind == "smile":
+            for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS["smile"])):
+                send(line)
+        elif kind == "speak":
+            self._speak_since, self._heard_sync = now, False
+            if self._following_sync():
+                # Closed until the sound starts. `mouth.talk` would move the mouth at once.
+                send("mouth.reset")
+                send(protocol.viseme(CLOSED_LIPS))
+                self._shape_sent, self._shape_at = CLOSED_LIPS, 0.0
+            else:
+                send("mouth.talk")
+                self._shape_sent, self._shape_at = None, 0.0
+        elif kind == "clock":
+            hour, minute, twelve = plan[1], plan[2], plan[3]
+            for line in protocol.icon_lines(glyphs.time_face(hour, minute, twelve=twelve)):
+                send(line)
+        elif kind == "icon":
+            for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS[plan[1]])):
+                send(line)
+        elif kind == "weather":
+            send(protocol.weather_line(plan[1], glyphs.weather_icon(plan[2])))
+        elif kind == "text":
+            item = self._alarm_item if (self._alarm_item and self._alarm_item.serial == plan[1]) else self._text
+            if item is not None:
+                self._start_chunk(item, now)
+        self._mouth = plan
+        self._mouth_drawn_at = now
+
+    # ------------------------------------------------------------------------------------------
+    # animators
+    # ------------------------------------------------------------------------------------------
+
+    def _start_chunk(self, item: TextItem, now: float) -> None:
+        chunk = item.chunks[item.index] if item.chunks else ""
+        if not chunk:
+            item.until = now
+            return
+        self.link.send("mouth.text=" + chunk)
+        item.started = True
+        item.until = now + protocol.scroll_seconds(chunk)
+
+    def _animate(self, snap: Snapshot, now: float) -> None:
+        self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
+                                           and snap.alive and snap.state == "listening" and not snap.busy
+                                           and snap.hub_connected is not False and not self.mic_muted))
+        if self._mouth and self._mouth[0] in ("icon", "clock", "weather", "smile", "blank", "date") and now - self._mouth_drawn_at >= REASSERT_SECONDS:
+            self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
+        self._animate_text(now)
+        self._animate_speech(snap, now)
+        self._animate_pulse(snap, now)
+        self._animate_notify(now)
+        self._animate_eyes_idle(snap, now)
+
+    def _animate_text(self, now: float) -> None:
+        mouth = self._mouth
+        if not mouth or mouth[0] != "text":
+            return
+        item = self._alarm_item if (self._alarm_item and self._alarm_item.serial == mouth[1]) else self._text
+        if item is None or not item.started or now < item.until:
+            return
+        item.index += 1
+        if item.index < len(item.chunks):
+            self._start_chunk(item, now)
+            return
+        item.index = 0
+        if item.loop:
+            self._start_chunk(item, now)
+            return
+        item.repeat_left -= 1
+        if item.repeat_left > 0:
+            self._start_chunk(item, now)
+            return
+        if self._text is item:
+            self._text = None             # the plan falls back to the idle mouth on the next tick
+
+    @property
+    def speaking(self) -> bool:
+        """Is the mouth following speech right now? (The loop then looks more often.)"""
+        return bool(self._mouth) and self._mouth[0] == "speak"
+
+    def _following_sync(self) -> bool:
+        """Is the mouth to follow the satellite's own timing?"""
+        return (self.cfg.speech.mouth in ("auto", "sync") and self.sync is not None
+                and bool(getattr(self.sync, "present", lambda: False)()))
+
+    def _animate_speech(self, snap: Snapshot, now: float) -> None:
+        if not self._mouth or self._mouth[0] != "speak":
+            if self._spoken and self.sync is not None:
+                self.sync.finish(self._spoken)             # the reply is over: learn the voice's speed from it
+                self._spoken = ""
+            return
+        mode = self.cfg.speech.mouth
+        if mode == "static":
+            return
+        shape: Optional[int] = None
+        if mode in ("auto", "sync") and self.sync is not None:
+            # The words of this reply, which the satellite writes before it says it is speaking.
+            if snap.reply and snap.reply_at != self._reply_before_turn:
+                self._spoken = snap.reply
+            shape = self.sync.shape(self._spoken)
+            if shape is not None:
+                self._heard_sync = True
+            elif self._following_sync() and (self._heard_sync or now - self._speak_since < SILENT_WAIT):
+                shape = CLOSED_LIPS                        # not started yet, or already over
+        if shape is None and mode in ("auto", "flap"):
+            shape = FLAP[int(now * FLAP_HZ) % len(FLAP)]
+        if shape is None or shape == self._shape_sent or now - self._shape_at < VISEME_MIN_GAP:
+            return
+        self._shape_sent, self._shape_at = shape, now
+        self.link.send(protocol.viseme(shape), key="viseme")
+
+    def _animate_pulse(self, snap: Snapshot, now: float) -> None:
+        if not self._eyes or self._eyes.mode != "pulse" or now - self._pulse_at < PULSE_EVERY:
+            return
+        self._pulse_at = now
+        phase = (now % PULSE_PERIOD) / PULSE_PERIOD
+        wave = 1.0 - abs(2.0 * phase - 1.0)             # 0 up to 1 and down again
+        low = 2
+        level = int(round(low + (self._base_level() - low) * wave))
+        self._send_level(level, now)
+        self._eyes = self._eyes._replace(level=max(1, min(30, level)))
+
+    def _animate_notify(self, now: float) -> None:
+        """Eyes that blink their colour while a notification waits."""
+        if not self._eyes or self._eyes.mode != "notify":
+            return
+        lit = int((now - self._notify_since) / NOTIFY_HALF_PERIOD) % 2 == 0
+        if lit == self._notify_lit:
+            return
+        self._notify_lit = lit
+        self.link.send(protocol.eyes_color(self._eyes.color if lit else DARK), key="eyes.color")
+
+    def _blink_delay(self) -> float:
+        low, high = BLINK_LIMITS
+        return max(low, min(high, self._rng.lognormvariate(math.log(BLINK_MEDIAN), BLINK_SPREAD)))
+
+    def _animate_eyes_idle(self, snap: Snapshot, now: float) -> None:
+        """Blinks while the eyes are open (waiting, hearing, speaking), and a glance now and then while waiting."""
+        if self._unlook is not None and now >= self._unlook[0]:
+            self.link.send(protocol.eyes_anim("unlook", self._unlook[1]))
+            self._unlook = None
+        if not self.cfg.eyes.idle_blink:
+            return
+        eyes, mouth = self._eyes, self._mouth
+        state = self._conv_state(snap, now)
+        # Not while the eyes show something else (spinning, thinking narrowed, the volume, an alarm).
+        awake = (eyes is not None and eyes.mode == "open" and state in ("listening", "hearing", "speaking")
+                 and not self._alarm_active(snap))
+        if not awake:
+            self._next_blink = max(self._next_blink, now + 0.8)        # and soon after, as people do
+            self._double_blink = False
+            return
+        resting = state == "listening" and mouth is not None and mouth[0] in ("blank", "clock", "icon", "smile", "weather", "date")
+        if not resting:
+            self._next_glance = max(self._next_glance, now + 5.0)
+        elif now >= self._next_glance and self._unlook is None:
+            side = self._rng.choice("lr")
+            self.link.send(protocol.eyes_anim("look", side))
+            self._unlook = (now + GLANCE_SECONDS, side)
+            self._next_glance = now + self._rng.uniform(*GLANCE_RANGE)
+            self._next_blink = max(self._next_blink, now + GLANCE_SECONDS + 0.5)    # a blink would end the glance
+            return
+        if now < self._next_blink or self._unlook is not None:
+            return
+        self.link.send(protocol.eyes_anim("blink", "b"))
+        if not self._double_blink and self._rng.random() < DOUBLE_BLINK_SHARE:
+            self._double_blink = True
+            self._next_blink = now + DOUBLE_BLINK_GAP
+        else:
+            self._double_blink = False
+            self._next_blink = now + self._blink_delay()
+
+    # ------------------------------------------------------------------------------------------
+
+    def status(self) -> Dict[str, Any]:
+        return {
+            "connected": bool(self.link.connected),
+            "firmware": self.firmware,
+            "eyes": None if self._eyes is None else dict(self._eyes._asdict()),
+            "mouth": None if self._mouth is None else [str(x) for x in self._mouth],
+            "level": self.user_level,
+            "queued_text": len(self._queue),
+        }
+
+
+def _ident(value: Any) -> str:
+    """Identifiers come from the satellite's document; whatever shape one has, it can be kept in a set."""
+    return value if isinstance(value, str) else repr(value)
+
+
+def card_text(card: Dict[str, Any]) -> str:
+    """One line for a card that has no picture to draw: its title, then what it says."""
+    title = card.get("title") if isinstance(card.get("title"), str) else ""
+    said = ""
+    for key in ("body", "subtitle"):
+        value = card.get(key)
+        if isinstance(value, str) and value.strip():
+            said = value.strip()
+            break
+    if not said:
+        items = card.get("items")
+        if isinstance(items, list):
+            names = []
+            for item in items[:3]:
+                if isinstance(item, dict):
+                    for key in ("title", "label", "text"):
+                        value = item.get(key)
+                        if isinstance(value, str) and value.strip():
+                            names.append(value.strip())
+                            break
+            said = ", ".join(names)
+    title = title.strip()
+    if title and said and title != said:
+        return "%s: %s" % (title, said)
+    return title or said

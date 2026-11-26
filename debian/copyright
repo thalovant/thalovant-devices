@@ -1,0 +1,27 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: thalovant-devices
+Source: https://github.com/thalovant/thalovant-devices
+
+Files: *
+Copyright: Thalovant
+License: Proprietary
+ Not licensed for redistribution; see the repository.
+
+Files: drivers/aiy-voicebonnet/rt5645.c drivers/aiy-voicebonnet/rt5645.h drivers/aiy-voicebonnet/rl6231.h
+ drivers/aiy-voicebonnet/snd-aiy-voicebonnet.c
+Copyright: Realtek, Google and the other authors named in each file
+License: GPL-2
+ These files are under the GNU General Public License, version 2, as their SPDX
+ lines say. The full text is in /usr/share/common-licenses/GPL-2 on Debian.
+
+Files: drivers/aiy-voicebonnet/leds-ktd202x.c
+Copyright: 2023 André Apitzsch and the other authors named in the file
+License: GPL-2+
+ GNU General Public License, version 2 or any later version, as its SPDX line
+ says. The full text is in /usr/share/common-licenses/GPL-2 on Debian.
+
+Files: firmware/mark1/hold-to-mute.patch
+Copyright: the mycroft-mark1-firmware authors; Thalovant
+License: Apache-2.0
+ A change to Apache-2.0 sources. The full text is in
+ /usr/share/common-licenses/Apache-2.0 on Debian.

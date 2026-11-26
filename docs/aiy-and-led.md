@@ -1,0 +1,57 @@
+# The AIY Voice Bonnet and a GPIO LED
+
+## What each lamp shows
+
+| The satellite is | Lamp |
+| --- | --- |
+| hearing you | steady and bright, from the moment of the wake word or the press (`color`) |
+| thinking | a quick pulse, 0.9 s (blue on the Bonnet: `thinking_color`) |
+| speaking | moving with the sound, bright on the loud parts, dim in the gaps (teal on the Bonnet: `speaking_color`); without the satellite's speech timeline a slow breath |
+| waiting | off, after a 0.4 s fade |
+| muted (the button held for 3 s) | solid, red on the Bonnet, until held again (an alarm still blinks) |
+| ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
+| out of reach: the hub is down, or the satellite is (`extras`) | one short amber flash every eight seconds (two short blinks on a plain LED) |
+| holding an unread notification (`extras`) | blinking, 0.6 s lit and 0.6 s dark, yellow on the Bonnet |
+
+To move with the sound the satellite must describe its speech: give its unit
+`Environment=THALOVANT_SPEECH_SYNC_FILE=%h/.local/state/thalovant/speech-sync.json`, keep that folder writable by its
+owner only (`chmod 700`), and set `THALOVANT_SPEECH_SYNC_DELAY_MS` to your speaker's delay (measured through
+PipeWire: about 120 on a Pi 4 with the Voice HAT, 270 on a Zero 2 W with the Bonnet).
+
+Every pattern starts when its state does, so the lamp is at full brightness the moment something changes, and brightness
+is gamma-corrected so that a breath looks even. `pulse: false` keeps the lamp steady for the whole turn, with no fade.
+
+`wakeword_only: true` lights the lamp only while the satellite is *hearing* you, not while it thinks or speaks.
+(That is what the OVOS plugins did in practice, because they turned the lamp off at the end of recording; their READMEs, and
+this daemon's default, say on until the turn ends.) `extras: false` leaves only the listening light.
+
+## The Bonnet (`aiy`)
+
+**On Raspberry Pi OS the Bonnet needs its drivers first**: the stock 6.18 kernel has none of them (the audio codec, the card, the LED
+driver). `drivers/aiy-voicebonnet/install.sh` adds them with DKMS; see that directory's README. After it, the LED is a standard
+Linux multicolor LED (`/sys/class/leds/rgb:status`), which the daemon uses (`aiy.multicolor`); the older register-file
+interface of Google's own image (`aiy.sysfs`) is still understood.
+
+The RGB LED in the button is a KTD2026 behind a kernel driver that exposes
+`/sys/class/leds/ktd202x:led1/device/registers`. `thalovant-devices` writes the same register lines the `aiy` Python
+package does (`tflash`, `pwm1`, `trise`, `tfall` for a pattern, `ledN` and `chN_enable` for the three colours), so the
+`aiy` package, which is unmaintained and needs `RPi.GPIO`, is not needed. A pattern is set once; the chip does the
+breathing, so the lamp stays smooth however busy the Pi is.
+
+The button is on GPIO 23, pulled up, pressed to ground (as `aiy.board.Board` has it). A press asks the satellite
+(`button: action` is its big button: stops a ringing alarm, cuts a reply, else starts a turn) and lights the lamp at
+once, without waiting for the satellite to say it is listening.
+
+A Voice HAT (the first kit) has no RGB driver and its button LED is a plain LED on GPIO 25. Nothing can tell that pin
+from any other, so it is only driven when you say so: `aiy.enabled: true`.
+
+## A plain LED (`led`)
+
+`led.gpio` is the BCM pin number; the LED is driven by software PWM through gpiozero (works on every Pi, the 5 included).
+`active_high: false` for an LED wired to the supply. Nothing is driven until `gpio` is set.
+
+## Permissions
+
+The daemons run as root, as the sj201 ones do: a GPIO line, a sysfs file and the satellite's `0600` control file are all
+root's to reach. The units are hardened (read-only filesystem, no new privileges); see
+`debian/thalovant-devices.thalovant-aiy.service`.

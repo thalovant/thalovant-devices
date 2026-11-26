@@ -1,0 +1,21 @@
+Source: thalovant-devices
+Section: misc
+Priority: optional
+Maintainer: Thalovant <gaetan.trellu@gmail.com>
+Homepage: https://github.com/thalovant/thalovant-devices
+Build-Depends: debhelper-compat (= 13), dh-python, pybuild-plugin-pyproject, python3-all, python3-setuptools
+Rules-Requires-Root: no
+Standards-Version: 4.7.0
+
+Package: thalovant-devices
+Architecture: all
+Depends: ${python3:Depends}, ${misc:Depends}, python3-yaml, python3-serial, systemd
+Recommends: python3-gpiozero
+Description: Pi add-on devices for a Thalovant voice satellite
+ The Mycroft Mark 1 faceplate (eyes, mouth, time, messages, weather, knob and
+ button), the Google AIY Voice Bonnet v2 (button and RGB LED) and a plain GPIO
+ wake-word LED, driven from the satellite's state file and control port.
+ Replaces ovos-PHAL-plugin-mk1, ovos-phal-plugin-aiy-v2 and
+ ovos-phal-plugin-ww-led on a device that runs thalovant-voice.
+ .
+ The units are installed but not enabled: enable the ones this device has.

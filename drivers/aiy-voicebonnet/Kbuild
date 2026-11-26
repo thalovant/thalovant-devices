@@ -1,0 +1,5 @@
+# Out-of-tree modules the Raspberry Pi OS kernel does not ship, for the AIY Voice Bonnet.
+snd-soc-rt5645-y := rt5645.o
+obj-m += snd-soc-rt5645.o
+obj-m += snd-aiy-voicebonnet.o
+obj-m += leds-ktd202x.o

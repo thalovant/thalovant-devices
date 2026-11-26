@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    # Python 3.11 is Raspberry Pi OS Bookworm's, 3.13 is Trixie's. The ported Mark 1 firmware
+    # (ovos-virtual-mark1) is the oracle the faceplate tests are written against.
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.11", "3.13"]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install --quiet pytest pyserial pyyaml gpiozero
+      # The firmware port needs Python 3.10; on 3.9 only the code's compatibility is tested (its tests skip).
+      - if: matrix.python != '3.9'
+        run: python -m pip install --quiet ovos-virtual-mark1
+      - name: The firmware oracle is really there (a skipped faceplate test is not a pass)
+        if: matrix.python != '3.9'
+        run: python -c "import ovos_virtual_mark1"
+      - run: python -m pytest tests -q
+  package:
+    runs-on: ubuntu-24.04
+    container: debian:bookworm
+    steps:
+      - run: apt-get update -qq && apt-get install -y -qq git build-essential debhelper dh-python pybuild-plugin-pyproject python3-all python3-setuptools python3-yaml python3-serial devscripts
+      - uses: actions/checkout@v4
+      - run: dpkg-buildpackage -us -uc -b
+      - run: mkdir -p dist && mv ../*.deb dist/ && dpkg-deb -I dist/*.deb && dpkg-deb -c dist/*.deb
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb

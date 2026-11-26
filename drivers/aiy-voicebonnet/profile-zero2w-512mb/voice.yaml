@@ -1,0 +1,35 @@
+# Google AIY Voice Kit v2 on a Pi Zero 2 W (512 MB), kept by hand.
+# It keeps the wake word, the speech detector, the microphone and the speaker, and sends recognition and speech to a server.
+version: 1
+
+languages: [en-US]
+
+wake:
+  word: thalovant
+  threshold: 0.5
+  barge_in: false          # no echo cancellation on this board: it would wake to its own voice
+  barge_in_threshold: 0.7
+  follow_up_ms: 4000
+  follow_up_settle_ms: 1500
+
+audio:
+  input: aiy_in
+  output: aiy_out
+  backend: portaudio
+
+speech:
+  rms_threshold: 250       # this microphone's floor is about 17
+  asr: remote
+  asr_url: https://stt.smartgic.io/onnx-asr
+  asr_protocol: ovos
+  tts_url: https://tts.smartgic.io/phoonnx
+  tts_protocol: ovos
+  # phoonnx (TigreGotico/phoonnx), default voice supertonic/F1/en. Read back by a recogniser, six weather sentences
+  # had a word error of 0.02 here against 0.35 on the Piper server's default voice (hfc_female-medium: "rain" -> "ruin").
+  tts_polish: true            # voice 0.12.65: trims the silence, smooths clicks, evens the level (needs numpy)
+  silence_ms: 560
+
+hub:
+  timeout: 8.0
+  verify_tls: true
+  noise_state_dir: ~/.config/thalovant/hivemind

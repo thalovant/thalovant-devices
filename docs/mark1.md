@@ -1,0 +1,145 @@
+# A Thalovant satellite on a Mycroft Mark 1
+
+The Mark 1 is a Raspberry Pi 3 with an Arduino Pro Mini behind the faceplate (the 24 eye LEDs, the 32 by 8 mouth
+matrix, the knob with its button) and a sound card on the Pi's header (a WM8731 codec, the `rpi-proto` overlay). The
+Arduino is on the Pi's UART, `/dev/ttyAMA0`, at 9600 baud; its reset line is the Pi's GPIO 4.
+
+This page gets the Pi ready, points at the satellite's own instructions, and says what is not yet known. The first
+two steps are the community recipe for the latest Raspberry Pi OS
+([domcross/mycroft-mark1-latest-raspbian](https://github.com/domcross/mycroft-mark1-latest-raspbian)), which has the
+mark 1 working on current OS images; none of it was run for this document.
+
+## 1. The OS
+
+Raspberry Pi OS **Lite, 64-bit** (Bookworm or later). The satellite needs Python 3.11 or newer and an `onnxruntime`
+wheel, and the 32-bit images are where those run out; a Pi 3 is a 64-bit CPU. Create the account, enable ssh and the Wi-Fi
+in the imager.
+
+## 2. The serial port and the sound card
+
+In `/boot/firmware/config.txt` (`/boot/config.txt` before Bookworm):
+
+```
+dtparam=i2c_arm=on
+dtparam=i2s=on
+dtparam=spi=on
+#dtparam=audio=on          # the Pi's own audio off (it would load snd_bcm2835)
+dtoverlay=pi3-disable-bt   # the Bluetooth chip shares the UART the faceplate is on
+dtoverlay=pi3-miniuart-bt
+dtoverlay=rpi-proto        # the Mark 1's sound card
+```
+
+Take `console=serial0,115200` out of `cmdline.txt`, and `sudo systemctl disable --now serial-getty@ttyAMA0.service`, so
+nothing else writes to the faceplate's port. Reboot. Then the codec's mixer (the card is `sndrpiproto`):
+
+```bash
+amixer -D hw:sndrpiproto sset 'Master' 46%
+amixer -D hw:sndrpiproto sset 'Master Playback ZC' on
+amixer -D hw:sndrpiproto cset iface=MIXER,name='Mic Capture Switch' on
+amixer -D hw:sndrpiproto sset 'Playback Deemphasis' on
+amixer -D hw:sndrpiproto sset 'Input Mux' 'Mic'
+amixer -D hw:sndrpiproto sset 'Output Mixer HiFi' on
+amixer -D hw:sndrpiproto sset 'Store DC Offset' on
+sudo alsactl store
+```
+
+## 3. The satellite
+
+Install thalovant-voice by its own instructions (the installer, or `pip install "thalovant-voice[portaudio]"` with
+`libportaudio2`; there is no PipeWire on a Lite image, and the satellite plays through ALSA by name). Then:
+
+```bash
+thalovant-voice microphones      # find the card's microphone
+thalovant-voice speakers         # and its speaker
+thalovant-voice say "Hello from the Mark 1."
+thalovant-voice level
+```
+
+A Pi 3 has 1 GB. It keeps the wake word, the speech detector, the microphone and the speaker and sends the rest
+over HTTPS ([remote speech](https://github.com/thalovant/thalovant-voice/blob/main/docs/remote-speech.md)):
+
+```yaml
+# voice.yaml
+languages: [en-US]
+audio:
+  input: <the name from `microphones`>
+  output: <the name from `speakers`>
+speech:
+  asr: remote
+  asr_url: https://…/asr
+  tts_url: https://…/tts
+```
+
+The volume knob needs nothing more: with no PipeWire sink the satellite's own level is the volume, and the faceplate's
+knob steps it through `POST /v1/volume/step`.
+
+### Lip-sync
+
+The satellite can publish the sound it is playing, 20 ms at a time, as a mouth shape (the same seven Mycroft shapes the
+faceplate draws) or, without phoneme timing, as loudness. In the second case the faceplate takes its shapes from the
+words of the reply and its timing from that loudness (`mark1/visemes.py`; spelled for English). Without the file the
+mouth only makes a generic talking movement.
+
+**The folder of that file must be writable by its owner only** (`chmod 700 ~/.local/state/thalovant`): the satellite
+silently writes nothing into a group-writable one, which is what a `002` umask creates.
+
+If the mouth runs ahead of the sound, tell the satellite how long your speaker takes with
+`THALOVANT_SPEECH_SYNC_DELAY_MS` beside the file's variable (measured on a Mark 1 through PipeWire: 260).
+
+Give it a file to publish to:
+
+```ini
+# /etc/systemd/system/thalovant-voice.service.d/speech-sync.conf   (the satellite's unit)
+[Service]
+Environment=THALOVANT_SPEECH_SYNC_FILE=/var/lib/thalovant/state/thalovant/speech-sync.json
+```
+
+The mouth then follows the voice. Without it the mouth moves in a generic pattern while the satellite speaks
+(`mark1.speech.mouth: flap`), or holds one shape (`static`). A local `thalovant-tts` started with
+`THALOVANT_SPEECH_SYNC=1` adds phoneme timing; audio from a remote synthesiser is followed by its loudness.
+
+## 4. The faceplate
+
+```bash
+sudo apt install ./thalovant-devices_0.1.0_all.deb
+sudo thalovant-devices mark1 probe          # asks the Arduino itself: "faceplate answers: firmware 1.4.2"
+sudo systemctl enable --now thalovant-mark1
+sudo thalovant-devices check
+```
+
+`probe` blinks the eyes cyan and scrolls HELLO. If the firmware is old or the board does not answer, see
+[firmware-notes.md](firmware-notes.md); the firmware's flashing (`avrdude`, the GPIO programmer) is not done here.
+
+## Time, date and temperature
+
+`mark1.mouth.idle: info` shows the time, the date (`THU 26`) and the temperature outside in turn. The temperature is
+the hub's: from any weather card the satellite shows, and from a silent `what's the weather` put to it every
+`info.weather_every_minutes` (30) while the room is quiet and outside the night hours. That question is a real turn
+for the satellite: it keeps it in its history and the hub counts it (about 32 a day at the defaults); the faceplate
+does not show it. A temperature older than three hours is not shown. At night the mouth stays dark unless
+`night.clock` is on.
+
+## Muting the microphone
+
+`sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's capture nodes (kept across restarts, with the
+satellite's two-note sound). While muted the eyes are solid red (still blinking) and the mouth shows zipped lips; a
+knob press then only stops what rings or talks.
+
+**Holding the knob cannot do this with the stock firmware** (1.4.2 and older): it opens the faceplate's own menu
+after two seconds and sends nothing. Firmware **1.4.3** (our change to the 1.4.2 source) sends `mic.mute.toggle` after
+three seconds and opens the menu after seven. The change and how to build it: [firmware/mark1](../firmware/mark1/README.md).
+
+Flashing it (done once, on a Pi 3, 2026-11-26): `avrdude` with `linuxgpio` support is needed (Debian's lacks it; 8.1
+builds with `-D HAVE_LINUXGPIO=ON`), programmer = reset GPIO22, SCK 27, MOSI 24, MISO 17, part `atmega328p`. Dump the
+flash twice first and compare (`-U flash:r:…`). Stop `thalovant-mark1`, write the new hex **alone**
+(`-U flash:w:enclosure.hex:i`), release the reset pin (`pinctrl set 22 ip pn`) and ask `system.version`. Do not carry
+any of the old image over: the stock firmware uses more than 30 KB, the top of flash is its tail and not a boot loader
+(keeping it left the Arduino silent).
+
+## Not known yet (needs a device)
+
+* That the sound card and the satellite are fast enough on a Pi 3 over remote speech; the Mark II's measurements
+  in the satellite's docs are a Pi 4.
+* The Arduino's real tolerance for back-to-back lines. `protocol.settle_seconds` leaves the time for its echo of the
+  last line plus 20 %; if text or the clock ever arrives garbled, raise it (it is one function).
+* `mark1.reset_gpio: 4` (an Arduino reset pulse) has not been tried.

@@ -1,0 +1,69 @@
+# /etc/thalovant/devices.yaml: the Pi add-on devices of a Thalovant satellite.
+#
+# Every line below is the default. Uncomment and change only what you want to change; a wrong value
+# is named in the journal and the default is used (`thalovant-devices check` shows it).
+
+# Where to find the satellite. Leave both out and the daemons look in the packaged service's directory
+# (/var/lib/thalovant/state/thalovant) and then in the account whose state file changed last.
+# user: pi                       # the account the satellite runs as
+# state_dir: /var/lib/thalovant/state/thalovant
+
+mark1:                           # the Mycroft Mark 1 faceplate
+  enabled: auto                  # auto: when the serial port exists | true | false
+  # port: /dev/ttyAMA0           # or socket://127.0.0.1:5555 for the virtual faceplate
+  # reset_gpio: 4                # the Arduino's reset line; lets the daemon reset a faceplate that stops answering
+  eyes:
+    # color: "#7d8fff"
+    # level: 30                  # 1 to 30
+    # idle_blink: true
+  mouth:
+    idle: blank                  # blank | clock | smile | info (time, date and temperature in turn)
+    # smile_after: true          # a short smile when a conversation ends
+  clock:
+    # style: auto                # auto (follows the satellite's `location.clock`) | 24h | 12h
+    # show_seconds: 8
+  info:                          # for mouth.idle: info
+    # time_seconds: 30
+    # date_seconds: 8
+    # weather_seconds: 10
+    # weather_every_minutes: 30  # a silent weather question to the hub while the room is quiet; 0: never ask
+    # question: "what's the weather"
+  night:
+    # enabled: true
+    # start: "22:00"
+    # end: "06:00"
+    # eyes_level: 4
+    # clock: false               # keep an idle clock lit at night
+  speech:
+    # mouth: auto                # auto | sync | flap | static
+    # lead_ms: 60                # raise it if the mouth trails the sound
+  messages:
+    # notifications: true
+    # cards: true                # weather and text cards the hub's skills show
+    # replies: short             # short (24 characters or fewer) | all | off
+    # max_chars: 100
+  # volume:
+  #   step: 10
+  # menu:                        # what the faceplate's own menu (hold the knob) may do
+  #   reboot: true
+  #   shutdown: true
+  #   ssh: true
+  #   wifi_command: null
+  #   factory_reset_command: null
+
+aiy:                             # the Google AIY Voice Bonnet v2 (button and RGB LED)
+  enabled: auto                  # auto: when the LED driver is there | true (a Voice HAT: GPIO LED) | false
+  # On Raspberry Pi OS the Bonnet needs its drivers first: see drivers/aiy-voicebonnet (./install.sh).
+  # color: green               # while it hears you (the Bonnet; a Voice HAT's LED has one colour)
+  # thinking_color: "#0046ff"
+  # speaking_color: "#00d2be"
+  # follow_audio: true          # while speaking the lamp moves with the sound (see docs/aiy-and-led.md)
+  # pulse: true                # false: steady through the whole turn, no fade
+  # wakeword_only: false
+  # mute_hold_seconds: 3.0     # hold the button this long to mute the microphone, again to unmute; 0: off
+  # button: action               # action | listen | stop | none
+
+led:                             # a plain LED on a GPIO pin
+  # gpio: 25                     # BCM number: the LED is only driven when this is set
+  # pulse: true
+  # wakeword_only: false

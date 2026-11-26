@@ -1,0 +1,32 @@
+[Unit]
+Description=Thalovant wake-word LED on a GPIO pin
+Documentation=https://github.com/thalovant/thalovant-devices
+After=local-fs.target
+
+[Service]
+Type=notify
+# The daemon sends READY=1 when its loop starts, and pets the watchdog from that loop: a daemon that
+# hangs (a serial port that never answers) is restarted rather than left dark.
+NotifyAccess=main
+# gpiozero's lgpio backend writes a notification file into the working directory; / is read-only here.
+WorkingDirectory=/tmp
+ExecStart=/usr/bin/thalovant-devices run led
+Restart=on-failure
+RestartSec=3
+WatchdogSec=30
+
+# It reads the satellite's files and writes nothing of the satellite's.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=multi-user.target

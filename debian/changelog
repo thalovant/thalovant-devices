@@ -1,0 +1,96 @@
+thalovant-devices (0.8.1) unstable; urgency=medium
+
+  * Mark 1: the idle pages turn more slowly: the time stays 30 s, the date 8 s,
+    the temperature 10 s (they were 8, 4 and 5).
+  * deploy/install.sh keeps a settings file you have changed instead of stopping
+    at dpkg's question.
+  * The hold-to-mute firmware change is in firmware/mark1.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 22:40:00 +0000
+
+thalovant-devices (0.8.0) unstable; urgency=medium
+
+  * An unread notification blinks: yellow eyes on the Mark 1, a yellow button
+    lamp on the AIY Voice Bonnet, the button lamp on a Voice HAT (they were
+    steady yellow eyes and a slow breath).
+  * Mark 1: stopping the daemon no longer logs a failed serial read.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 20:50:00 +0000
+
+thalovant-devices (0.7.1) unstable; urgency=medium
+
+  * Mark 1: the weather skill's laid-out card gives the temperature (it was
+    read as a message and scrolled). Nothing the daemon's own quiet question
+    brings up is scrolled.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 16:15:00 +0000
+
+thalovant-devices (0.7.0) unstable; urgency=medium
+
+  * Mark 1: mouth.idle "info" shows the time, the date and the temperature in
+    turn, the temperature from the hub's weather skill (a silent question every
+    30 minutes in the day, hidden from the face).
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 16:00:00 +0000
+
+thalovant-devices (0.6.0) unstable; urgency=medium
+
+  * Mark 1: closer lip-sync (the loop runs at 50 Hz while it speaks, a lead
+    setting, mouth.speech.lead_ms), a blink when it starts listening and when
+    it stops talking, and a short smile when a conversation ends. Sent lines
+    are logged at debug level.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 15:30:00 +0000
+
+thalovant-devices (0.5.0) unstable; urgency=medium
+
+  * AIY and GPIO LEDs move with the voice while the satellite speaks (from its
+    speech timeline), bright on the loud parts and dim in the gaps.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 15:00:00 +0000
+
+thalovant-devices (0.4.0) unstable; urgency=medium
+
+  * AIY: holding the button for three seconds mutes the microphone (PipeWire
+    capture nodes, kept across restarts), holding it again unmutes it, with the
+    satellite's two-note sound and a solid (red) light while muted. A short
+    press now acts when the button is let go.
+  * Mark 1: `mark1 mute` mutes the microphone; solid red eyes and zipped lips
+    while muted. A firmware line `mic.mute.toggle` does the same.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:45:00 +0000
+
+thalovant-devices (0.3.1) unstable; urgency=medium
+
+  * Mark 1 mouth: lips stay closed until the speech starts (and after it ends)
+    instead of moving while the answer is still being made.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:20:00 +0000
+
+thalovant-devices (0.3.0) unstable; urgency=medium
+
+  * Mark 1 mouth: with a synthesiser that sends no phoneme times, the shapes
+    now come from the words of the reply and the timing from the sound (closed
+    in pauses, lined up again after punctuation, each shape held 80 ms, the
+    voice's speed learnt from finished replies) instead of loudness alone.
+  * Mark 1 eyes blink like a person's: every two to five seconds, unevenly,
+    sometimes twice, also while hearing and speaking; a glance now and then.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:00:00 +0000
+
+thalovant-devices (0.2.0) unstable; urgency=medium
+
+  * Button LED: steady while the satellite hears you, a quick pulse while it
+    thinks, a slow breath while it speaks, and a short fade at the end of the
+    turn. Patterns start with their state, brightness is gamma-corrected, and
+    the Voice Bonnet uses a colour per state (aiy.thinking_color,
+    aiy.speaking_color).
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 12:00:00 +0000
+
+thalovant-devices (0.1.0) unstable; urgency=medium
+
+  * First release: the Mycroft Mark 1 faceplate, the AIY Voice Bonnet v2 and a
+    GPIO wake-word LED.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Sun, 22 Nov 2026 12:00:00 +0000

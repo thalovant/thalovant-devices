@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "thalovant-devices"
+version = "0.8.1"
+description = "Pi add-on devices for a Thalovant voice satellite: the Mycroft Mark 1 faceplate, the AIY Voice Bonnet v2 and a GPIO wake-word LED"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "Thalovant" }]
+# Deliberately small: a device daemon that cannot import without a compiler is
+# one that cannot be diagnosed on a Pi that failed to install it.
+dependencies = ["PyYAML>=5.4"]
+
+[project.optional-dependencies]
+mark1 = ["pyserial>=3.4"]
+gpio = ["gpiozero>=1.6"]
+dev = ["pyserial>=3.4", "gpiozero>=1.6", "ovos-virtual-mark1>=0.1.0"]
+
+[project.scripts]
+thalovant-devices = "thalovant_devices.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

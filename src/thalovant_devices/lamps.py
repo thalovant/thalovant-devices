@@ -1,0 +1,304 @@
+"""The lamps and the loop that drives them, shared by the AIY Bonnet and the plain GPIO LED."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional, Tuple
+
+from . import indicator
+from .aiy import ktd202x
+from .config import Section
+from .control import Actions, ControlClient
+from .runtime import Stopper, nothing_to_do, run_loop, setup_logging
+from .state import Snapshot, StateReader
+
+log = logging.getLogger("thalovant.devices.lamps")
+
+
+class DeviceError(RuntimeError):
+    """The device is there (or was said to be) and cannot be driven: a failure, not "nothing to do"."""
+
+Rgb = Tuple[int, int, int]
+
+
+class PwmLamp:
+    """A single LED on a GPIO pin, dimmed by software PWM (gpiozero)."""
+
+    def __init__(self, device: Any, *, brightness: float = 1.0) -> None:
+        self.device = device
+        self.scale = max(0.0, min(1.0, float(brightness)))
+        self._value = -1.0
+
+    @classmethod
+    def on_pin(cls, pin: int, *, active_high: bool = True, brightness: float = 1.0) -> "PwmLamp":
+        from gpiozero import PWMLED  # imported late: tests and a Pi with no LED never need it
+
+        return cls(PWMLED(pin, active_high=active_high, initial_value=0), brightness=brightness)
+
+    def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
+             level: Optional[float] = None) -> None:
+        if level is None:
+            level = indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
+        value = round(indicator.duty(level) * self.scale, 3)
+        if value != self._value:
+            self._value = value
+            self.device.value = value
+
+    def close(self) -> None:
+        try:
+            self.device.value = 0
+            self.device.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+class RgbLamp:
+    """The AIY Bonnet's button LED, using the driver's own patterns so the lamp keeps breathing smoothly with no help from us."""
+
+    def __init__(self, driver: ktd202x.Ktd202x, *, brightness: float = 1.0,
+                 thinking_color: Rgb = indicator.THINK_RGB, speaking_color: Rgb = indicator.SPEAK_RGB) -> None:
+        self.driver = driver
+        self.scale = max(0.0, min(1.0, float(brightness)))
+        self.thinking_color = thinking_color
+        self.speaking_color = speaking_color
+        self._mode: Optional[Tuple[str, bool, Rgb]] = None
+
+    def _scaled(self, rgb: Rgb, factor: float = 1.0) -> Rgb:
+        k = self.scale * factor
+        return (int(rgb[0] * k), int(rgb[1] * k), int(rgb[2] * k))
+
+    def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
+             level: Optional[float] = None) -> None:
+        # The chip makes its own patterns, so `t`, `fade_from` and `level` say nothing here.
+        key = (mode, pulse, color)
+        if key == self._mode:
+            return
+        if mode in indicator.TURN:
+            own = {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color}.get(mode, color)
+            if pulse and mode != indicator.LISTEN:
+                period = indicator.THINK_SECONDS if mode == indicator.THINK else indicator.SPEAK_SECONDS
+                ok = self.driver.apply(ktd202x.breathe(period * 1000), self._scaled(own), ktd202x.PATTERN)
+            else:
+                ok = self.driver.apply(None, self._scaled(own), ktd202x.ON)
+        elif mode == indicator.ALARM:
+            ok = self.driver.apply(ktd202x.blink(500), self._scaled(indicator.ALARM_RGB), ktd202x.PATTERN)
+        elif mode == indicator.OFFLINE:
+            # One short flash every eight seconds: the driver's longest period cannot do the satellite's double blink.
+            ok = self.driver.apply(ktd202x.pattern_command(8000, 0.016), self._scaled(indicator.OFFLINE_RGB, 0.5), ktd202x.PATTERN)
+        elif mode == indicator.MUTED:
+            ok = self.driver.apply(None, self._scaled(indicator.MUTED_RGB, indicator.MUTED_BRIGHTNESS), ktd202x.ON)
+        elif mode == indicator.NOTIFY:
+            ok = self.driver.apply(ktd202x.blink(indicator.NOTIFY_HALF_PERIOD * 2000),
+                                   self._scaled(indicator.NOTIFY_RGB, indicator.duty(indicator.NOTIFY_BRIGHTNESS)), ktd202x.PATTERN)
+        else:
+            ok = self.driver.off()
+        # A write the chip did not take (an I2C hiccup) is tried again on the next pass, not forgotten.
+        self._mode = key if ok else None
+
+    def close(self) -> None:
+        self.driver.reset()
+
+
+class MulticolorLamp:
+    """An RGB LED through the Linux multicolor LED class (`/sys/class/leds/<name>/multi_intensity`).
+
+    What the mainline KTD2026 driver makes of the Voice Bonnet's button LED. It has no breathing pattern of its own
+    here, so the loop does the breathing: the brightness follows `indicator.brightness`, in every step the LED has.
+    """
+
+    def __init__(self, path: str, *, brightness: float = 1.0,
+                 thinking_color: Rgb = indicator.THINK_RGB, speaking_color: Rgb = indicator.SPEAK_RGB) -> None:
+        self.path = path
+        self.scale = max(0.0, min(1.0, float(brightness)))
+        self.thinking_color = thinking_color
+        self.speaking_color = speaking_color
+        self.order = self._read("multi_index").split()
+        self.maximum = int(self._read("max_brightness") or 255)
+        self._colour: Optional[Tuple[int, int, int]] = None
+        self._level = -1
+        if sorted(self.order) != ["blue", "green", "red"]:
+            raise DeviceError("the LED at %s is not red, green and blue (it has %r)" % (path, self.order))
+
+    def _read(self, name: str) -> str:
+        with open("%s/%s" % (self.path, name), encoding="ascii") as handle:
+            return handle.read().strip()
+
+    def _write(self, name: str, text: str) -> bool:
+        try:
+            with open("%s/%s" % (self.path, name), "w", encoding="ascii") as handle:
+                handle.write(text)
+            return True
+        except OSError as error:
+            log.warning("could not write the LED (%s): %s", name, error)
+            return False
+
+    @staticmethod
+    def installed(path: str) -> bool:
+        return os.path.exists(path + "/multi_intensity")
+
+    def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
+             level: Optional[float] = None) -> None:
+        seen = level if level is not None else indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
+        level = int(round(indicator.duty(seen) * self.scale * self.maximum))
+        if level <= 0:
+            if self._level != 0 and self._write("brightness", "0"):
+                self._level = 0
+            return
+        if mode != indicator.OFF:                 # a fade keeps the colour the turn ended in
+            colour = {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color,
+                      indicator.ALARM: indicator.ALARM_RGB, indicator.OFFLINE: indicator.OFFLINE_RGB,
+                      indicator.NOTIFY: indicator.NOTIFY_RGB, indicator.MUTED: indicator.MUTED_RGB}.get(mode, color)
+            if colour != self._colour:
+                channel = {"red": colour[0], "green": colour[1], "blue": colour[2]}
+                if self._write("multi_intensity", " ".join(str(channel[name]) for name in self.order)):
+                    self._colour = colour
+                    self._level = -1              # the driver applies a colour with the next brightness
+        if level != self._level and self._write("brightness", str(level)):
+            self._level = level
+
+    def close(self) -> None:
+        self._write("brightness", "0")
+
+
+class IndicatorService:
+    """Reads the satellite's state and keeps one lamp right; optionally turns a button into a request."""
+
+    #: After a press the lamp lights at once, without waiting for the satellite to say it is listening.
+    PRESS_FLASH = 1.0
+    #: Seconds between two looks at the satellite: quicker while the lamp is moving, easier on a small Pi when dark.
+    LIT_INTERVAL = 0.02
+    DARK_INTERVAL = 0.04
+
+    def __init__(self, cfg: Section, lamp: Any, state_path: Any, control_path: Any, *,
+                 actions: Optional[Actions] = None, button_action: str = "none", mute: Optional[Any] = None,
+                 voice: Optional[Any] = None) -> None:
+        self.cfg = cfg
+        self.lamp = lamp
+        self.reader = StateReader(state_path)
+        self.actions = actions if actions is not None else Actions(ControlClient(control_path))
+        self.button_action = button_action
+        #: The microphone's mute (`mute.MicMute`), when holding the button may use it.
+        self.mute = mute
+        #: The satellite's speech timeline (`SpeechSync`): while it speaks the lamp moves with the sound.
+        self.voice = voice
+        self._envelope = 0.0
+        self._envelope_at = 0.0
+        self._heard = False
+        self._shown: Optional[float] = None
+        self._held = False
+        self._flash_until = 0.0
+        self.mode = indicator.OFF
+        self._since = 0.0
+        self._fade_from = 0.0
+        self._moving = False
+        self._mono: Callable[[], float] = time.monotonic
+
+    # With a mute, a press is told when the button is let go: until then it may become a hold.
+    def button_down(self) -> None:
+        self._held = False
+
+    def button_held(self) -> None:
+        """The button has been down for the mute's time (called from the button's own thread)."""
+        self._held = True
+        if self.mute is not None:
+            self._flash_until = 0.0
+            self.mute.toggle()
+
+    def button_up(self) -> None:
+        if not self._held:
+            self.press()
+        self._held = False
+
+    def press(self) -> None:
+        """The button was pressed (called from the button's own thread)."""
+        if self.button_action == "none":
+            return
+        if self.mute is not None and self.mute.muted and self.button_action in ("action", "listen"):
+            # Muted: a turn would hear nothing. A press still silences what rings or talks.
+            (self.actions.press if self.mode == indicator.ALARM else self.actions.stop)()
+            return
+        {"action": self.actions.press, "listen": self.actions.listen, "stop": self.actions.stop}[self.button_action]()
+        # A press that stops a ringing alarm does not start a turn, so it does not light the lamp for one.
+        if self.button_action != "stop" and self.mode != indicator.ALARM:
+            self._flash_until = self._mono() + self.PRESS_FLASH
+
+    def tick(self, snap: Snapshot, now: float) -> None:
+        if self.mute is not None:
+            self.mute.keep()
+        mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
+                                  muted=self.mute is not None and self.mute.off)
+        if mode == indicator.OFF and now < self._flash_until and snap.state in ("listening", "starting", "down"):
+            mode = indicator.LISTEN
+        elif mode != indicator.OFF:
+            self._flash_until = 0.0
+        if mode != self.mode:
+            # Only the end of a turn fades; an alarm or a flash stops where it is.
+            self._fade_from = ((self._shown if self._shown is not None else
+                                indicator.brightness(self.mode, now - self._since, pulse=self.cfg.pulse))
+                               if mode == indicator.OFF and self.mode in indicator.TURN else 0.0)
+            self._since = now
+            self.mode = mode
+            self._envelope, self._envelope_at, self._heard, self._shown = 0.0, now, False, None
+        extra = {}
+        self._shown = self._voice_level(now) if mode == indicator.SPEAK else None
+        if self._shown is not None:
+            extra["level"] = self._shown
+        self.lamp.show(mode, now - self._since, pulse=self.cfg.pulse,
+                       color=tuple(getattr(self.cfg, "color", (255, 255, 255))), fade_from=self._fade_from, **extra)
+        self._moving = mode != indicator.OFF or (self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
+
+    def _voice_level(self, now: float) -> Optional[float]:
+        """The lamp's brightness from the sound being spoken, or None to breathe as without it."""
+        if self.voice is None or not getattr(self.cfg, "follow_audio", True):
+            return None
+        level = self.voice.level()
+        if level is not None:
+            self._heard = True
+        elif self.voice.present() and (self._heard or now - self._since < indicator.VOICE_WAIT_SECONDS):
+            level = 0.0                                       # not started yet, or over
+        else:
+            return None
+        # Up at once with the sound, down gently.
+        fall = (now - self._envelope_at) / indicator.VOICE_RELEASE_SECONDS
+        self._envelope, self._envelope_at = max(level, self._envelope - max(0.0, fall)), now
+        return indicator.VOICE_FLOOR + (1.0 - indicator.VOICE_FLOOR) * self._envelope
+
+    def interval(self) -> float:
+        return self.LIT_INTERVAL if self._moving else self.DARK_INTERVAL
+
+    def run(self) -> None:
+        stopper = Stopper()
+        stopper.install()
+        try:
+            run_loop(self.reader, self.tick, interval=self.interval, stopper=stopper)
+        finally:
+            self.lamp.show(indicator.OFF, 0.0, pulse=False, color=(0, 0, 0))
+            self.lamp.close()
+            self.actions.close()
+
+
+def main_for(name: str, build: Callable[[Section, Callable[[], Path], Callable[[], Path]], Optional[IndicatorService]],
+             config_path: Optional[Path] = None, verbose: bool = False) -> int:
+    from . import config as configuration
+
+    setup_logging(verbose)
+    cfg, problems = configuration.load(config_path)
+    for problem in problems:
+        log.warning("config: %s", problem)
+    section = cfg[name]
+    if section.enabled == "false":
+        return nothing_to_do("%s is switched off in the configuration" % name)
+    where = configuration.Locator(cfg)
+    try:
+        service = build(section, where.state_path, where.control_path)
+    except DeviceError as error:
+        log.error("%s", error)
+        return 1                         # a failure: systemd shows it and tries again
+    if service is None:
+        # Nothing to drive. Not finding the device is fine when nobody said it is there, and a failure when somebody did.
+        return nothing_to_do("no %s device here" % name) if section.enabled == "auto" else 1
+    service.run()
+    return 0

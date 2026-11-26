@@ -1,0 +1,9 @@
+#!/bin/sh
+# The Voice Bonnet's EEPROM declares its LED driver without the colour channels the kernel driver needs.
+# Add them (once), then let the driver have the chip.
+NODE=/proc/device-tree/soc/i2c@7e804000/ktd2026@31
+[ -d "$NODE" ] || { echo "no Voice Bonnet LED node: nothing to do"; exit 0; }
+[ -d "$NODE/multi-led@0" ] || dtoverlay aiy-voicebonnet-leds
+modprobe leds-ktd202x
+[ -d /sys/class/leds/rgb:status ] || echo 1-0031 > /sys/bus/i2c/drivers/leds-ktd202x/bind
+[ -d /sys/class/leds/rgb:status ] && echo "rgb:status ready"

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Route the Voice Bonnet's RT5645 codec: the two microphones to the capture stream, the I2S playback stream to the
+# speaker. The codec's mixer starts with every route off. Safe to run again.
+CARD=${AIY_CARD:-aiyvoicebonnet}
+amixer -c "$CARD" scontrols >/dev/null 2>&1 || { echo "no $CARD sound card"; exit 0; }
+set_() { amixer -q -c "$CARD" cset name="$1" "$2" 2>/dev/null || echo "could not set: $1"; }
+# capture: Int Mic -> IN1P/IN2P -> boosts -> record mixers -> stereo ADC mixers -> ADC -> I2S
+set_ 'Int Mic Switch' on
+set_ 'RECMIXL BST1 Switch' on
+set_ 'RECMIXR BST2 Switch' on
+set_ 'Sto1 ADC MIXL ADC1 Switch' on
+set_ 'Sto1 ADC MIXR ADC1 Switch' on
+set_ 'ADC Capture Switch' on
+# The input boost is 0 dB by default, which leaves the microphones deaf to anything but a speaker an inch away.
+# Measured on a board: 0 -> noise floor -89 dBFS, 4 -> -66 dBFS (about 30 dB more signal), 8 -> -57 dBFS and a saturating codec.
+set_ 'IN1 Boost' 4
+set_ 'IN2 Boost' 4
+# playback: I2S -> DAC1 -> stereo DAC mixers -> speaker mixers -> speaker volume stage -> class D amplifier
+set_ 'DAC1 MIXL DAC1 Switch' on
+set_ 'DAC1 MIXR DAC1 Switch' on
+set_ 'Stereo DAC MIXL DAC L1 Switch' on
+set_ 'Stereo DAC MIXR DAC R1 Switch' on
+set_ 'DAC MIXL Sto DAC Mix L Switch' on
+set_ 'DAC MIXR Sto DAC Mix R Switch' on
+set_ 'SPK MIXL DAC L1 Switch' on
+set_ 'SPK MIXR DAC R1 Switch' on
+set_ 'SPKVOL L Switch' on
+set_ 'SPKVOL R Switch' on
+set_ 'SPOL MIX SPKVOL L Switch' on
+set_ 'SPOR MIX SPKVOL R Switch' on
+set_ 'Speaker Switch' on
+echo "Voice Bonnet audio routed"
