@@ -8,11 +8,12 @@ export PYBUILD_SYSTEM=pyproject
 
 # The units are for the devices this Pi has; enabling and starting is a choice (deploy/install.sh, or systemctl).
 # (--no-start: /dev/ttyAMA0 exists on most Pis, and an `auto` daemon would otherwise open it on all of them.)
-# An upgrade still restarts a unit that is running.
+# An upgrade still restarts a unit that is running: --restart-after-upgrade says so, because with --no-start alone
+# debhelper stops the unit before the upgrade and nothing starts it again.
 override_dh_installsystemd:
-	dh_installsystemd --name=thalovant-mark1 --no-enable --no-start
-	dh_installsystemd --name=thalovant-aiy --no-enable --no-start
-	dh_installsystemd --name=thalovant-led --no-enable --no-start
+	dh_installsystemd --name=thalovant-mark1 --no-enable --no-start --restart-after-upgrade
+	dh_installsystemd --name=thalovant-aiy --no-enable --no-start --restart-after-upgrade
+	dh_installsystemd --name=thalovant-led --no-enable --no-start --restart-after-upgrade
 
 # Tests need the firmware port (ovos-virtual-mark1), which is not a Debian package; CI runs them.
 override_dh_auto_test:

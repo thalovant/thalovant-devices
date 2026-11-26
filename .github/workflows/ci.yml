@@ -36,6 +36,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: dpkg-buildpackage -us -uc -b
       - run: mkdir -p dist && mv ../*.deb dist/ && dpkg-deb -I dist/*.deb && dpkg-deb -c dist/*.deb
+      # 0.8.1 and older stopped the daemons for an upgrade and never started them again.
+      - name: An upgrade restarts a running daemon, and never only stops it
+        run: |
+          mkdir ctl && dpkg-deb -e dist/*.deb ctl
+          if grep -s "deb-systemd-invoke stop" ctl/preinst; then echo "the package stops a daemon before an upgrade"; exit 1; fi
+          for unit in mark1 aiy led; do grep -q "try-restart 'thalovant-$unit.service'" ctl/postinst; done
       - uses: actions/upload-artifact@v4
         with:
           name: deb

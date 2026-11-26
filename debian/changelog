@@ -1,3 +1,11 @@
+thalovant-devices (0.8.2) unstable; urgency=medium
+
+  * An upgrade restarts the daemons that were running. It stopped them and left
+    them stopped: the button, the lamps and the faceplate went dead until the
+    next boot.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 22:58:00 +0000
+
 thalovant-devices (0.8.1) unstable; urgency=medium
 
   * Mark 1: the idle pages turn more slowly: the time stays 30 s, the date 8 s,

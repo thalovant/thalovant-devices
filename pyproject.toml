@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "thalovant-devices"
-version = "0.8.1"
+version = "0.8.2"
 description = "Pi add-on devices for a Thalovant voice satellite: the Mycroft Mark 1 faceplate, the AIY Voice Bonnet v2 and a GPIO wake-word LED"
 readme = "README.md"
 requires-python = ">=3.9"
