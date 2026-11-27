@@ -39,7 +39,7 @@ from datetime import datetime
 from typing import Any, Callable, Deque, Dict, List, NamedTuple, Optional, Tuple
 
 from .. import indicator
-from ..state import Snapshot
+from ..state import Snapshot, timer_remaining
 from .info import Weather, date_text
 from . import glyphs, protocol
 from .bitmap import Bitmap
@@ -97,6 +97,12 @@ GLOW_FLOOR = 0.55
 GLOW_FALL_SECONDS = 0.3
 GLOW_MIN_GAP = 0.08
 GLOW_MIN_BASE = 8
+#: A request that failed: how long the frown stays once the assistant is quiet again, and how long the failure
+#: waits for that before it is forgotten.
+FROWN_SECONDS = 2.5
+UPSET_SECONDS = 30.0
+#: The eyes turn amber for a timer's last seconds.
+TIMER_LAST_SECONDS = 10.0
 #: The shortest sleep time sent: this program may be quiet for 30 seconds on the stock line.
 SLEEP_LEAST = 45
 #: Before 1.6 a change of brightness redraws open eyes over a blink: none while one runs.
@@ -230,6 +236,9 @@ class Director:
         self._lips_sent: Optional[Tuple[int, int]] = None
         self._glow = 0.0
         self._glow_at = 0.0
+        self._errors: Optional[int] = None
+        self._upset_at: Optional[float] = None
+        self._frown_until = 0.0
         self._glow_tick = 0.0
         self._glow_pause_until = 0.0
         self._glow_level: Optional[int] = None
@@ -445,6 +454,7 @@ class Director:
 
     def tick(self, snap: Snapshot, now: float) -> None:
         self._observe(snap, now)
+        self._observe_failures(snap, now)
         if not self._ready(now):
             return
         if self._script:
@@ -469,6 +479,26 @@ class Director:
         self._apply_mouth_level(now)
         self._apply_settings()
         self._animate(snap, now)
+
+    def _observe_failures(self, snap: Snapshot, now: float) -> None:
+        """A request that failed shows while the apology is said, and as a frown after it."""
+        if not snap.alive:
+            return
+        if self._errors is not None and snap.errors > self._errors and not self.weather.asking(now):
+            self._upset_at, self._frown_until = now, 0.0
+        self._errors = snap.errors
+        if self._upset_at is None:
+            return
+        if now - self._upset_at > UPSET_SECONDS:
+            self._upset_at = None
+        elif now - self._upset_at >= 0.3 and not snap.busy and self._conv_state(snap, now) == "listening":
+            self._upset_at, self._frown_until = None, now + FROWN_SECONDS
+
+    def _upset(self, now: float) -> bool:
+        return self._upset_at is not None or now < self._frown_until
+
+    def _timer_left(self, snap: Snapshot) -> Optional[float]:
+        return timer_remaining(snap, self._local().timestamp())
 
     def _ready(self, now: float) -> bool:
         return bool(self.link.connected) and self._ready_at is not None and now >= self._ready_at
@@ -670,6 +700,12 @@ class Director:
                 colour = AMBER
             elif snap.unread > 0 and self.cfg.messages.notifications:
                 colour, mode = YELLOW, "notify"
+        if state in ("thinking", "speaking", "listening") and self._upset(now):
+            colour, mode = AMBER, "open"
+        elif state == "listening" and mode in ("open", "notify"):
+            left = self._timer_left(snap)
+            if left is not None and left <= TIMER_LAST_SECONDS:
+                colour, mode = AMBER, "open"
         if now < self._vol_until and self._vol_percent is not None and mode != "spin":
             return EyesPlan(colour, base, "volume", self._volume_bars())
         return EyesPlan(colour, base, mode)
@@ -717,6 +753,8 @@ class Director:
             return ("think",)
         if state == "speaking":
             return ("speak",)
+        if now < self._frown_until:
+            return ("icon", "frown")
         if self._text is not None:
             return ("text", self._text.serial)
         if now < self._clock_until:
@@ -734,6 +772,11 @@ class Director:
             return ("blank",)
         if snap.hub_connected is False:
             return ("icon", "offline")
+        if state == "listening" and self.cfg.mouth.timers:
+            left = self._timer_left(snap)
+            if left is not None:
+                whole = int(math.ceil(left))
+                return ("timer", whole // 60, whole % 60) if whole < 100 * 60 else ("blank",)
         if state == "listening" and now < self._smile_until and self.cfg.mouth.smile_after:
             return ("smile",)
         idle = self.cfg.mouth.idle
@@ -808,7 +851,13 @@ class Director:
         blinking = plan.mode == "notify", prev is not None and prev.mode == "notify"
         ending = self._effects and prev is not None and prev.mode in ("notify", "pulse")
         if prev is None or prev.color != plan.color or blinking[0] != blinking[1] or ending:
+            # The wake word is answered at once, not faded to.
+            sudden = self._expressive and plan.color == CYAN and prev is not None and prev.color != CYAN and self.cfg.eyes.fade_ms
+            if sudden:
+                send(protocol.eyes_fade(0))
             send(protocol.eyes_color(plan.color))
+            if sudden:
+                send(protocol.eyes_fade(self.cfg.eyes.fade_ms))
         if blinking[0] and not blinking[1]:
             self._notify_since, self._notify_lit = now, True
         if prev is None or prev.level != plan.level:
@@ -888,6 +937,9 @@ class Director:
         elif kind == "date":
             send("mouth.reset")
             send("mouth.text=" + plan[1])
+        elif kind == "timer":
+            for line in protocol.icon_lines(glyphs.countdown_face(plan[1], plan[2])):
+                send(line)
         elif kind == "smile":
             for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS["smile"])):
                 send(line)
@@ -938,7 +990,7 @@ class Director:
         self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
                                            and snap.alive and snap.state == "listening" and not snap.busy
                                            and snap.hub_connected is not False and not self.mic_muted))
-        if self._mouth and self._mouth[0] in ("icon", "clock", "weather", "smile", "blank", "date") and now - self._mouth_drawn_at >= REASSERT_SECONDS:
+        if self._mouth and self._mouth[0] in ("icon", "clock", "weather", "smile", "blank", "date", "timer") and now - self._mouth_drawn_at >= REASSERT_SECONDS:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)
         self._animate_speech(snap, now)
@@ -1096,7 +1148,7 @@ class Director:
             self._next_blink = max(self._next_blink, now + 0.8)        # and soon after, as people do
             self._double_blink = False
             return
-        resting = state == "listening" and mouth is not None and mouth[0] in ("blank", "clock", "icon", "smile", "weather", "date")
+        resting = state == "listening" and mouth is not None and mouth[0] in ("blank", "clock", "icon", "smile", "weather", "date", "timer")
         if not resting:
             self._next_glance = max(self._next_glance, now + 5.0)
         elif now >= self._next_glance and self._unlook is None:

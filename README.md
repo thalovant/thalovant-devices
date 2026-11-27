@@ -56,6 +56,8 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | ringing an alarm or a timer | pulsing amber | its label, scrolling, until it stops |
 | out of reach (hub down, satellite down) | amber (dim when the satellite is down) | an offline mark, or a warning triangle |
 | holding unread notifications | blinking yellow | a small envelope |
+| told a request failed | amber while the apology is said | a frown after it |
+| running a timer | amber in its last ten seconds | the time left (`mouth.timers`) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 
 Besides the states:

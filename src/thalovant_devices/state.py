@@ -109,6 +109,8 @@ class Snapshot:
     alarm_ringing: Optional[Dict[str, Any]] = None
     alarm_next: Optional[Dict[str, Any]] = None
     alarm_paused: bool = False
+    #: Requests to the hub that failed since the satellite started: a change is one that just did.
+    errors: int = 0
     card: Optional[Dict[str, Any]] = None
     unread: int = 0
     #: Notifications newest first, each {"id","kind","title","body","read",...}.
@@ -132,6 +134,22 @@ class Snapshot:
 
 
 DOWN = Snapshot()
+
+
+#: A timer further off than this is not counted down on a face or a lamp.
+TIMER_SHOWN_SECONDS = 99 * 60.0
+
+
+def timer_remaining(snap: "Snapshot", wall: float) -> Optional[float]:
+    """Seconds left of the next timer (not an alarm or a reminder), or None when none is running or it is far off."""
+    item = snap.alarm_next
+    if not snap.alive or not isinstance(item, dict) or item.get("kind") != "timer" or item.get("state") not in (None, "scheduled"):
+        return None
+    due = _number(item.get("due"))
+    if due is None:
+        return None
+    left = due - wall
+    return left if 0.0 < left <= TIMER_SHOWN_SECONDS else None
 
 
 def parse(document: Any, *, alive: bool = True, serial: int = 0) -> Snapshot:
@@ -178,6 +196,7 @@ def parse(document: Any, *, alive: bool = True, serial: int = 0) -> Snapshot:
         volume_muted=bool(volume.get("muted")) if isinstance(volume.get("muted"), bool) else False,
         alarm_ringing=ringing if isinstance(ringing, dict) else None,
         alarm_next=upcoming if isinstance(upcoming, dict) else None,
+        errors=max(0, int(_number(doc.get("errors")) or 0)),
         alarm_paused=bool(alarms.get("paused")) if isinstance(alarms.get("paused"), bool) else False,
         card=card if isinstance(card, dict) else None,
         unread=max(0, int(unread)) if unread is not None else 0,

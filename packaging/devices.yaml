@@ -23,6 +23,7 @@ mark1:                           # the Mycroft Mark 1 faceplate
   mouth:
     idle: blank                  # blank | clock | smile | info (time, date and temperature in turn)
     # smile_after: true          # a short smile when a conversation ends
+    # timers: true               # a running timer counts down on the idle mouth
     # lips: true                 # firmware 1.6: speaking draws lips of every size (false: seven shapes)
     # scroll_ms: 110             # firmware 1.6: a scrolling text moves one LED this often
   clock:
@@ -65,6 +66,9 @@ aiy:                             # the Google AIY Voice Bonnet v2 (button and RG
   # thinking_color: "#0046ff"
   # speaking_color: "#00d2be"
   # follow_audio: true          # while speaking the lamp moves with the sound (see docs/aiy-and-led.md)
+  # night_start: "22:00"        # from then until night_end the quiet signals are dimmed
+  # night_end: "06:00"
+  # night_brightness: 0.35
   # pulse: true                # false: steady through the whole turn, no fade
   # wakeword_only: false
   # mute_hold_seconds: 3.0     # hold the button this long to mute the microphone, again to unmute; 0: off

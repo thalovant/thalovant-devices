@@ -156,6 +156,8 @@ SCHEMA: Dict[str, Any] = {
             "smile_after": Field("bool", True),
             # Firmware 1.6: speaking moves lips of every size, drawn from the sound (false: the seven shapes).
             "lips": Field("bool", True),
+            # A running timer counts down on the idle mouth.
+            "timers": Field("bool", True),
             # Firmware 1.6: how long a scrolling text takes to move one LED (older firmware: always 150).
             "scroll_ms": Field("int", 110, lo=40, hi=400),
         },
@@ -234,6 +236,10 @@ SCHEMA: Dict[str, Any] = {
         "brightness": Field("float", 1.0, lo=0.0, hi=1.0),
         # Alarm and offline signals on top of the listening light.
         "extras": Field("bool", True),
+        # At night the quiet signals (starting, offline, a notification, a timer) are this much as bright (1: as by day).
+        "night_start": Field("clock", "22:00"),
+        "night_end": Field("clock", "06:00"),
+        "night_brightness": Field("float", 0.35, lo=0.0, hi=1.0),
         # The old AIY kernel driver's register file (Google's image) ...
         "sysfs": Field("path", "/sys/class/leds/ktd202x:led1/device"),
         # ... or the Linux multicolor LED the mainline KTD2026 driver makes (Raspberry Pi OS with drivers/aiy-voicebonnet).
@@ -248,6 +254,10 @@ SCHEMA: Dict[str, Any] = {
         "active_high": Field("bool", True),
         "follow_audio": Field("bool", True),
         "extras": Field("bool", True),
+        # At night the quiet signals (starting, offline, a notification, a timer) are this much as bright (1: as by day).
+        "night_start": Field("clock", "22:00"),
+        "night_end": Field("clock", "06:00"),
+        "night_brightness": Field("float", 0.35, lo=0.0, hi=1.0),
     },
 }
 

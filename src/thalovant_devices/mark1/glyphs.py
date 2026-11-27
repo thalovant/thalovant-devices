@@ -60,6 +60,20 @@ def time_face(hour: int, minute: int, *, twelve: bool = False) -> Bitmap:
     return face
 
 
+def countdown_face(minutes: int, seconds: int) -> Bitmap:
+    """The time left of a timer, centred: `4:32`, `0:07`."""
+    if not (0 <= minutes <= 99 and 0 <= seconds <= 59):
+        raise ValueError("not a time left")
+    parts = [DIGITS[c] for c in str(minutes)] + [COLON] + [DIGITS[c] for c in "%02d" % seconds]
+    width = sum(p.width for p in parts) + GAP * (len(parts) - 1)
+    face = Bitmap(WIDTH, HEIGHT)
+    x = max(0, (WIDTH - width) // 2)
+    for part in parts:
+        face.blit(part, x, 1 if part.height == 7 else 0)
+        x += part.width + GAP
+    return face
+
+
 # Icons: 8 by 8 unless said otherwise. `weather.display` draws one of these beside the temperature.
 _ICONS = {
     "music": ["........", "...####.", "...#..#.", "...#..#.", "...#.##.", ".###.##.", "####....", ".##....."],
@@ -84,6 +98,7 @@ _ICONS = {
 _ICONS["muted"] = ["........................", "........................", "..#...#...#...#...#...#.", "########################",
                    "########################", "..#...#...#...#...#...#.", "........................", "........................"]
 _ICONS["smile"] = ["..............", "..............", ".#..........#.", ".#..........#.", "..#........#..", "...##....##...", ".....####.....", ".............."]
+_ICONS["frown"] = ["..............", "..............", "..............", ".....####.....", "...##....##...", "..#........#..", ".#..........#.", ".#..........#."]
 ICONS: Dict[str, Bitmap] = {name: Bitmap.from_rows(rows) for name, rows in _ICONS.items()}
 
 #: The satellite's weather icons (display.WEATHER_ICONS) as the picture drawn for each.

@@ -1,3 +1,15 @@
+thalovant-devices (0.11.0) unstable; urgency=medium
+
+  * A request that failed shows: three red blinks on the lamp; amber eyes and
+    then a frown on the Mark 1.
+  * A running timer counts down on the Mark 1 mouth, and ticks on the lamp.
+  * The lamp shows a new volume as brightness, breathes while the assistant
+    starts, flashes white at the wake word and blends one turn colour into the
+    next (Bonnet); its quiet signals are dimmed at night.
+  * The Mark 1 eyes turn cyan at once at the wake word.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:10:00 -0500
+
 thalovant-devices (0.10.0) unstable; urgency=medium
 
   * Mark 1 faceplate firmware 1.6.0: lips of any size, eye colours that fade,

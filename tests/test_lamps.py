@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 from tests.harness import doc
@@ -45,9 +46,10 @@ class ModeTests(unittest.TestCase):
         self.assertEqual(self.mode(snap("down", alive=False)), indicator.OFFLINE)
         self.assertEqual(self.mode(snap(notifications={"count": 1, "unread": 1, "items": []})), indicator.NOTIFY)
 
-    def test_a_satellite_that_is_starting_is_not_an_outage(self):
+    def test_a_satellite_that_is_starting_breathes_and_is_not_an_outage(self):
         # The hub is not connected while the models load.
-        self.assertEqual(self.mode(snap("starting", hub={"connected": False})), indicator.OFF)
+        self.assertEqual(self.mode(snap("starting", hub={"connected": False})), indicator.STARTING)
+        self.assertEqual(self.mode(snap("starting", hub={"connected": False}), extras=False), indicator.OFF)
 
     def test_an_alarm_a_dead_satellite_was_ringing_is_not_ringing(self):
         self.assertEqual(self.mode(snap("speaking", alive=False, alarms=RINGING)), indicator.OFFLINE)
@@ -366,6 +368,114 @@ class BuildTests(unittest.TestCase):
             never = ktd202x.Ktd202x(str(Path(tmp) / "never"))
             clock[0] = 0.0
             self.assertFalse(aiy_daemon.wait_for_driver(never, 10, sleep=lambda s: clock.__setitem__(0, clock[0] + s), monotonic=lambda: clock[0]))
+
+
+class SignalTests(unittest.TestCase):
+    """Passing signals of the lamp: a failure, the volume, a timer, the night, one colour into the next."""
+
+    def service(self, *, rgb=True, local=datetime(2026, 11, 26, 14, 0), wall=1000.0, **aiy):
+        cfg, problems = config.validate({"aiy": aiy})
+        self.assertEqual(problems, [])
+        shown = self.shown = []
+
+        class Lamp:
+            def show(inner, mode, t, **kw):
+                shown.append((mode, kw.get("level"), kw.get("tint")))
+
+        if rgb:
+            Lamp.colour_of = lambda inner, mode, color: {indicator.THINK: (0, 0, 200), indicator.LISTEN: (0, 200, 0)}.get(mode, color)
+        self.wall = [wall]
+        return lamps.IndicatorService(cfg.aiy, Lamp(), Path("/nowhere/s"), Path("/nowhere/c"), actions=FakeActions(),
+                                      wall=lambda: self.wall[0], local_time=lambda: local)
+
+    def tick(self, service, now, state_name="listening", **extra):
+        service.tick(snap(state_name, **extra), now)
+        return self.shown[-1]
+
+    def test_a_failed_request_blinks_and_an_old_count_does_not(self):
+        service = self.service()
+        self.assertEqual(self.tick(service, 1.0, errors=3)[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 2.0, "speaking", errors=4)[0], indicator.ERROR)
+        self.assertEqual(self.tick(service, 2.0 + indicator.ERROR_SECONDS + 0.1, "speaking", errors=4)[0], indicator.SPEAK)
+        quiet = self.service(extras=False)
+        self.tick(quiet, 1.0, errors=0)
+        self.assertEqual(self.tick(quiet, 2.0, errors=1)[0], indicator.OFF)
+
+    def test_a_new_volume_is_shown_as_brightness_for_a_moment(self):
+        service = self.service()
+        volume = lambda percent, muted=False: {"level": percent, "muted": muted, "percent": percent}
+        self.assertEqual(self.tick(service, 1.0, volume=volume(20))[0], indicator.OFF)
+        mode, level, _ = self.tick(service, 2.0, volume=volume(80))
+        self.assertEqual((mode, round(level, 3)), (indicator.VOLUME, round(indicator.volume_brightness(80), 3)))
+        self.assertEqual(self.tick(service, 2.1, volume=volume(80, True))[1], indicator.VOLUME_SILENT)
+        for percent in (1, 5, 10):                                  # still plain to see at the quiet settings
+            self.assertGreater(indicator.duty(indicator.volume_brightness(percent)) * 192, 15, percent)
+        self.assertEqual(self.tick(service, 2.1 + indicator.VOLUME_SECONDS + 0.1, volume=volume(80, True))[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 9.0, "hearing", volume=volume(30))[0], indicator.LISTEN)
+
+    def test_a_running_timer_blinks_every_five_seconds_then_every_second(self):
+        service = self.service(wall=1000.0)
+        def at(left, kind="timer", state="scheduled"):
+            return {"ringing": None, "paused": False, "next": {"kind": kind, "id": "t", "due": 1000.0 + left, "state": state}}
+        self.assertEqual(self.tick(service, 1.0, alarms=at(120.0))[0], indicator.TIMER)
+        for kind, left in (("alarm", 60.0), ("timer", 100 * 60.0), ("timer", -1.0)):
+            self.assertEqual(self.tick(service, 1.0, alarms=at(left, kind))[0], indicator.OFF, (kind, left))
+        lit = [left for left in range(1200, 0, -1) if indicator.timer_brightness(left / 10.0) > 0]
+        self.assertTrue(all((v / 10.0) % 5 == 0 or (v / 10.0) % 5 > 4.85 for v in lit if v > 100), lit[:10])
+        last = [indicator.timer_brightness(t / 20.0) > 0 for t in range(0, 200)]
+        self.assertEqual(sum(1 for a, b in zip([False] + last, last) if b and not a), 11)   # each second, and the end
+
+    def test_quiet_signals_are_dimmer_at_night(self):
+        note = {"count": 1, "unread": 1, "items": []}
+        day = self.service()
+        self.tick(day, 1.0, notifications=note)
+        self.assertIsNone(self.shown[-1][1])                       # the lamp's own pattern
+        night = self.service(local=datetime(2026, 11, 26, 23, 0))
+        self.assertAlmostEqual(self.tick(night, 1.0, notifications=note)[1], indicator.NOTIFY_BRIGHTNESS * 0.35)
+        # A signal that is dim to begin with keeps enough light to be seen, and never gains any.
+        timer = {"ringing": None, "paused": False, "next": {"kind": "timer", "id": "t", "due": 1065.0, "state": "scheduled"}}
+        night = self.service(local=datetime(2026, 11, 26, 23, 0))
+        ticks = []
+        for step in range(400):                                     # eight seconds of the timer
+            self.wall[0] = 1000.0 + step * 0.02
+            ticks.append(self.tick(night, step * 0.02, alarms=timer)[1])
+        self.assertAlmostEqual(max(ticks), indicator.NIGHT_FLOOR)
+        self.assertEqual(min(ticks), 0.0)
+        self.assertTrue(lamps.in_night(datetime(2026, 11, 26, 5, 59), "22:00", "06:00"))
+        self.assertFalse(lamps.in_night(datetime(2026, 11, 26, 6, 0), "22:00", "06:00"))
+
+    def test_the_wake_word_flashes_white_and_a_turns_colours_blend(self):
+        service = self.service()
+        self.tick(service, 1.0)
+        mode, level, tint = self.tick(service, 2.0, "hearing")
+        self.assertEqual(tint, indicator.WAKE_RGB)
+        self.assertEqual(self.tick(service, 2.0 + indicator.WAKE_FLASH_SECONDS + 0.01, "hearing")[2], (0, 200, 0))
+        first = self.tick(service, 3.0, "thinking")[2]
+        middle = self.tick(service, 3.0 + indicator.CROSSFADE_SECONDS / 2, "thinking")[2]
+        end = self.tick(service, 3.0 + indicator.CROSSFADE_SECONDS + 0.01, "thinking")[2]
+        self.assertEqual((first, end), ((0, 200, 0), (0, 0, 200)))
+        self.assertTrue(0 < middle[1] < 200 and 0 < middle[2] < 200, middle)
+        plain = self.service(rgb=False)
+        self.tick(plain, 1.0)
+        self.assertEqual(self.tick(plain, 2.0, "hearing"), (indicator.LISTEN, None, None))
+
+    def test_the_new_signals_drive_both_kinds_of_bonnet_lamp(self):
+        written = []
+
+        class Driver:
+            def apply(self, pattern, rgb, state):
+                written.append((pattern, rgb, state))
+                return True
+
+            def off(self):
+                written.append("off")
+                return True
+
+        lamp = lamps.RgbLamp(Driver())
+        for mode in (indicator.STARTING, indicator.ERROR, indicator.VOLUME, indicator.TIMER):
+            lamp.show(mode, 0.0, pulse=True, color=(0, 255, 0), level=0.5)
+        self.assertEqual(len(written), 4)
+        self.assertTrue(all(entry != "off" for entry in written))
 
 
 if __name__ == "__main__":
