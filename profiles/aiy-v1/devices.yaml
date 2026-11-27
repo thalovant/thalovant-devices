@@ -1,0 +1,7 @@
+# thalovant-devices on an AIY Voice Kit v1 (profiles/aiy-v1).
+user: {{USER}}                 # the account the satellite runs as
+aiy:
+  enabled: "true"                # a Voice HAT cannot be detected: drive the button lamp on GPIO 25
+  button: action                 # a press stops a ringing alarm or a reply, else starts a turn
+  button_gpio: 23
+  led_gpio: 25

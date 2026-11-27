@@ -9,6 +9,9 @@ two steps follow the community recipe
 ([domcross/mycroft-mark1-latest-raspbian](https://github.com/domcross/mycroft-mark1-latest-raspbian)), adjusted to what
 a Mark 1 on Raspberry Pi OS Trixie (Debian 13) runs with (2026-11-26).
 
+The same settings, as a list a tool can check or apply: [profiles/mark1](../profiles/README.md). It also holds the
+PipeWire echo canceller this page does not describe.
+
 ## 1. The OS
 
 Raspberry Pi OS **Lite, 64-bit** (Bookworm or later). The satellite needs Python 3.11 or newer and an `onnxruntime`
@@ -33,7 +36,7 @@ Take `console=serial0,115200` out of `cmdline.txt`, and `sudo systemctl mask --n
 nothing else writes to the faceplate's port. Reboot. Then the codec's mixer (the card is `sndrpiproto`):
 
 ```bash
-amixer -D hw:sndrpiproto sset 'Master' 46%
+amixer -D hw:sndrpiproto sset 'Master' 79%        # the tested board's level (100 of 127)
 amixer -D hw:sndrpiproto sset 'Master Playback ZC' on
 amixer -D hw:sndrpiproto cset iface=MIXER,name='Mic Capture Switch' on
 amixer -D hw:sndrpiproto sset 'Playback Deemphasis' on

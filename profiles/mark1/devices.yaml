@@ -1,0 +1,8 @@
+# thalovant-devices on a Mycroft Mark 1 (profiles/mark1).
+user: {{USER}}                 # the account the satellite runs as
+mark1:
+  speech:
+    lead_ms: 110               # measured on one board: 60 trailed the sound, 140 ran slightly ahead
+  enabled: "true"                # the faceplate on /dev/ttyAMA0
+  mouth:
+    idle: info                   # time, date and temperature in turn

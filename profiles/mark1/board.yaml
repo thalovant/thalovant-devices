@@ -1,0 +1,65 @@
+# Mycroft Mark 1 (Raspberry Pi 3, WM8731 sound card, Arduino faceplate). Captured from a running board, 2026-11-27.
+title: Mycroft Mark 1 on a Raspberry Pi 3
+match: {model: "Raspberry Pi 3"}
+packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dnsmasq-base, alsa-utils]
+packages_without_recommends: [libasound2-plugins]
+manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
+boot:
+  set: [dtparam=i2c_arm=on, dtparam=i2s=on, enable_uart=1, camera_auto_detect=0, display_auto_detect=0, gpu_mem=16,
+        dtoverlay=miniuart-bt, dtoverlay=proto-codec]
+  remove: [dtparam=audio, dtoverlay=vc4-kms-v3d, max_framebuffers]
+  cmdline_remove: ["console=serial0,115200"]   # the faceplate is on that port
+files:
+  - {src: common/50-realtime.conf, dest: "/etc/systemd/system/user@{{UID}}.service.d/50-realtime.conf"}
+  - {src: common/cpu-performance.service, dest: /etc/systemd/system/cpu-performance.service}
+  - {src: common/90-thalovant-voice-small.conf, dest: /etc/sysctl.d/90-thalovant-voice.conf}
+  - {src: common/91-thalovant-network.conf, dest: /etc/sysctl.d/91-thalovant-network.conf}
+  - {src: common/90-dnsmasq.conf, dest: /etc/NetworkManager/conf.d/90-dnsmasq.conf}
+  - {src: common/99-wifi-powersave-off.conf, dest: /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf}
+  - {src: mark1/devices.yaml, dest: /etc/thalovant/devices.yaml}
+  - {src: common/40-clock-small.conf, dest: ~/.config/pipewire/pipewire.conf.d/40-clock.conf}
+  - {src: mark1/60-echo-cancel.conf, dest: ~/.config/pipewire/pipewire.conf.d/60-echo-cancel.conf}
+  - {src: common/50-softmixer.conf, dest: ~/.config/wireplumber/wireplumber.conf.d/50-softmixer.conf}
+  - {src: common/51-nosuspend.conf, dest: ~/.config/wireplumber/wireplumber.conf.d/51-nosuspend.conf}
+  - {src: common/wait-echo-source, dest: ~/.local/bin/wait-echo-source, mode: "755"}
+  - {src: common/voice-pipewire.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/pipewire.conf}
+  - {src: common/speech-sync.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/speech-sync.conf}
+  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf}
+vars: {ECHO_SOURCE: mark1_echo_source, WAIT_SCRIPT: wait-echo-source, WAIT_TRIES: 120, WAIT_SECONDS: 60}
+speech_delay_ms: 260
+directories: [{path: ~/.local/state/thalovant, mode: "700"}]
+services:
+  enable: [cpu-performance.service, thalovant-mark1.service]
+  disable: [bluetooth.service]
+  mask: [serial-getty@ttyAMA0.service]
+  user_enable: [pipewire.service, pipewire.socket, wireplumber.service]
+  user_mask: [pipewire-pulse.service, pipewire-pulse.socket, mpris-proxy.service, filter-chain.service]
+mixer:                        # the WM8731, saved with alsactl
+  card: sndrpiproto
+  controls:
+    "Master Playback Volume": "100,100"
+    "Master Playback ZC Switch": "on,on"
+    "Line Capture Switch": "off,off"
+    "Mic Boost Volume": "0"
+    "Mic Capture Switch": "on"
+    "ADC High Pass Filter Switch": "on"
+    "Capture Volume": "0,0"
+    "Playback Deemphasis Switch": "off"
+    "Input Mux": "1"
+    "Output Mixer HiFi Playback Switch": "on"
+    "Output Mixer Line Bypass Switch": "off"
+    "Output Mixer Mic Sidetone Switch": "off"
+    "Sidetone Playback Volume": "3"
+    "Store DC Offset Switch": "on"
+audio:
+  source_volume: 1.0
+  sink_volume: 1.0
+voice:
+  settings:
+    audio: {backend: pipewire, input: mark1_echo_source, output: default}
+    wake: {barge_in: true, follow_up_ms: 4000}
+    speech: {tts_polish: true, first_chunk_max_chars: 0, silence_ms: 560, keep_seconds: 120}
+    hub: {heartbeat_seconds: 40}
+  starting:
+    speech: {rms_threshold: 250}
+    wake: {barge_in_threshold: 0.85, follow_up_settle_ms: 1500}
