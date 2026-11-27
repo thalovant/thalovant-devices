@@ -3,6 +3,10 @@
 The first board brought up with thalovant-voice (2026-11-23). The satellite runs at about 210 MB with remote speech, leaving
 about 170 MB free, and speaks, hears the hub's answers and lights the button LED.
 
+This records that first ALSA setup. Since 2026-11-26 the same board runs PipeWire with echo cancellation and barge-in
+on; those settings are not in this directory, and the points below about barge-in and `aiy_in`/`aiy_out` apply to the
+ALSA setup only.
+
 1. **Boot config** (`/boot/firmware/config.txt`): `gpu_mem=16`, the display driver off (it reserves 256 MiB of the 512),
    `dtoverlay=disable-bt`, `dtoverlay=cma,cma-size=16777216` (`cma-16` is not a valid parameter and silently gives 256 MiB),
    `arm_freq=1100` (1300 throttles at 80 C without a heatsink; 1300 at `over_voltage=3` hangs the board).
