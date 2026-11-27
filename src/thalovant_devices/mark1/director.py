@@ -39,10 +39,11 @@ from datetime import datetime
 from typing import Any, Callable, Deque, Dict, List, NamedTuple, Optional, Tuple
 
 from .. import indicator
-from ..state import Snapshot, timer_remaining
+from ..state import Snapshot
 from .info import Weather, date_text
 from . import glyphs, protocol
-from .bitmap import Bitmap
+from .bitmap import HEIGHT, WIDTH, Bitmap, blank
+from .schedule import Item, News, Schedule
 from .speechsync import SpeechSync
 
 log = logging.getLogger("thalovant.devices.mark1.director")
@@ -103,6 +104,28 @@ FROWN_SECONDS = 2.5
 UPSET_SECONDS = 30.0
 #: The eyes turn amber for a timer's last seconds.
 TIMER_LAST_SECONDS = 10.0
+#: A confirmation (an alarm set, snoozed, cancelled) waits this long for the conversation to end, then is dropped.
+CONFIRM_WAIT = 30.0
+#: How long after a confirmation began a reply is not scrolled as well: the picture said it.
+CONFIRM_SPEAKS_FOR = 10.0
+#: Bells, then (an alarm) the time or (a timer) `0:00`, between two readings of a ringing item's label.
+RING_SECONDS = 4.0
+RING_BELLS_SECONDS = 2.4
+RING_FRAME_SECONDS = 0.4
+ZERO_FRAME_SECONDS = 0.5
+#: A timer's last minute has the mouth to itself: no text or card comes before it.
+TIMER_FINAL_SECONDS = 60.0
+#: How long a weather card is up before a timer about to end takes the mouth back.
+CARD_OVER_TIMER_SECONDS = 10.0
+#: At night a long timer shows for this long, between this much of the dark face.
+NIGHT_TIMER_PAGE_SECONDS = 5.0
+NIGHT_DARK_PAGE_SECONDS = 25.0
+#: Seconds each page of the idle mouth stays when an alarm or a long timer takes turns with it.
+IDLE_PAGE_SECONDS = 20.0
+#: What stands still on the mouth: drawn again now and then, and the eyes may glance about while it is up.
+STILL_FACES = ("blank", "clock", "icon", "smile", "weather", "date", "timer", "alarm", "cancelled", "alarmdot")
+LONG_TIMER_PAGE_SECONDS = 20.0
+ALARM_PAGE_SECONDS = 6.0
 #: The shortest sleep time sent: this program may be quiet for 30 seconds on the stock line.
 SLEEP_LEAST = 45
 #: Before 1.6 a change of brightness redraws open eyes over a blink: none while one runs.
@@ -271,6 +294,13 @@ class Director:
         self._mouth_drawn_at = 0.0
         self._last_track = ""
         self._prev_ringing: Optional[str] = None
+        #: The household's alarms and timers; the daemon gives it a way to ask for the whole list.
+        self.schedule = Schedule()
+        self._confirm: Optional[Tuple[News, float]] = None
+        self._confirm_since: Optional[float] = None
+        self._confirmed_at = float("-inf")
+        self._ring_kind = ""
+        self._ring_since = 0.0
         # text
         self._text: Optional[TextItem] = None
         self._queue: Deque[TextItem] = deque()
@@ -410,7 +440,7 @@ class Director:
     def offer_text(self, text: str, *, source: str, now: Optional[float] = None, repeat: Optional[int] = None) -> bool:
         now = self._now() if now is None else now
         shown = protocol.sanitize_text(protocol.shorten(text, int(self.cfg.messages.max_chars)))
-        if not shown:
+        if not shown or (source == "reply" and now - self._confirmed_at < CONFIRM_SPEAKS_FOR):
             return False
         item = TextItem(shown, source=source, repeat=repeat or int(self.cfg.messages.repeat), queued_at=now)
         self._queue.append(item)
@@ -455,6 +485,9 @@ class Director:
     def tick(self, snap: Snapshot, now: float) -> None:
         self._observe(snap, now)
         self._observe_failures(snap, now)
+        news = self.schedule.tick(snap, now, self._local().timestamp())
+        if news is not None and (self.cfg.mouth.timers if news.item.kind == "timer" else self.cfg.mouth.alarms):
+            self._confirm, self._confirm_since = (news, now), None
         if not self._ready(now):
             return
         if self._script:
@@ -497,8 +530,25 @@ class Director:
     def _upset(self, now: float) -> bool:
         return self._upset_at is not None or now < self._frown_until
 
+    def _running(self, snap: Snapshot) -> List[Item]:
+        """The timers running, the one that ends first first."""
+        return [i for i in self.schedule.waiting(snap, self._local().timestamp()) if i.kind == "timer"]
+
+    def _timers(self, snap: Snapshot) -> List[Item]:
+        """The timers the mouth shows."""
+        return self._running(snap) if self.cfg.mouth.timers else []
+
     def _timer_left(self, snap: Snapshot) -> Optional[float]:
-        return timer_remaining(snap, self._local().timestamp())
+        timers = self._running(snap)                      # the eyes warn of the end, whatever the mouth shows
+        return timers[0].due - self._local().timestamp() if timers else None
+
+    def _next_alarm(self, snap: Snapshot) -> Optional[Item]:
+        """The next alarm (or snooze), when it is near enough to be worth the face."""
+        if not self.cfg.mouth.alarms:
+            return None
+        wall = self._local().timestamp()
+        ahead = float(self.cfg.mouth.alarm_ahead_hours) * 3600.0
+        return next((i for i in self.schedule.waiting(snap, wall) if i.kind == "alarm" and i.due - wall <= ahead), None)
 
     def _ready(self, now: float) -> bool:
         return bool(self.link.connected) and self._ready_at is not None and now >= self._ready_at
@@ -580,14 +630,18 @@ class Director:
         ringing = snap.alarm_ringing
         key = None if ringing is None else str(ringing.get("id", "ring"))
         if key != self._prev_ringing:
+            self._alarm_item = None
             if ringing is not None:
                 label = str(ringing.get("label") or "").strip()
                 kind = str(ringing.get("kind") or "alarm")
-                words = label or {"timer": "TIMER", "reminder": "REMINDER"}.get(kind, "ALARM")
-                text = protocol.sanitize_text(words) or "ALARM"
-                self._alarm_item = TextItem(text, source="alarm", loop=True)
-            else:
-                self._alarm_item = None
+                self._ring_kind, self._ring_since = kind, now
+                # A reminder is its words. An alarm or a timer is a picture, with its name read between.
+                words = label or ("REMINDER" if kind == "reminder" else "")
+                text = protocol.sanitize_text(words)
+                if text:
+                    self._alarm_item = TextItem(text, source="alarm", loop=True)
+            if ringing is not None:
+                self._pending_reply = None             # what the ring says of itself is on the face already
             self._prev_ringing = key
         # volume changed by somebody else (the app, the hub, a spoken "louder")
         if snap.volume_percent is not None:
@@ -635,7 +689,7 @@ class Director:
         # satellite writes the reply and then (a moment later, in another write) says it is speaking, so a
         # reply is kept until the speech it belongs to is over, and not judged by the state at the instant it
         # is first seen.
-        if self.weather.asking(now) and snap.reply_at > self._last_reply_at:
+        if (self.weather.asking(now) or snap.alarm_ringing is not None) and snap.reply_at > self._last_reply_at:
             self._last_reply_at = snap.reply_at          # not said to anybody: nothing to read
         if snap.reply_at > self._last_reply_at and (self._pending_reply is None or self._pending_reply[0] != snap.reply_at):
             self._pending_reply = (snap.reply_at, snap.reply, now)
@@ -679,7 +733,7 @@ class Director:
         state = self._conv_state(snap, now)
         self._ringing = self._alarm_active(snap)
         if self._ringing:
-            return EyesPlan(AMBER, base, "pulse")
+            return EyesPlan(AMBER, self.user_level, "pulse")          # as bright as by day: this one is to be seen
         if self.mic_muted:
             # Solid red, open and still blinking; the volume knob keeps its bar.
             if now < self._vol_until and self._vol_percent is not None:
@@ -722,6 +776,9 @@ class Director:
             return
         while self._queue and now - self._queue[0].queued_at > QUEUE_TTL:
             self._queue.popleft()
+        short = self._short_timer(snap)
+        if short is not None and short[1] <= TIMER_FINAL_SECONDS:
+            return                                   # what waits to be read, waits until the timer has ended
         if self._queue and not snap.busy and not self._alarm_active(snap) and self._conv_state(snap, now) == "listening":
             self._text = self._queue.popleft()
 
@@ -743,11 +800,17 @@ class Director:
 
     def _mouth_plan(self, snap: Snapshot, now: float) -> tuple:
         state = self._conv_state(snap, now)
-        if self._alarm_active(snap) and self._alarm_item is not None:
-            return ("text", self._alarm_item.serial)
+        if self._alarm_active(snap) and (self._alarm_item is not None or self._ring_kind != "reminder"):
+            return self._ring_plan(snap, now)
+        short = self._short_timer(snap)
+        final = short if short is not None and short[1] <= TIMER_FINAL_SECONDS else None
         if self.mic_muted and state != "speaking":
-            # Zipped lips, unless there is something to read.
-            return ("text", self._text.serial) if self._text is not None else ("icon", "muted")
+            # Zipped lips, unless there is something to read or a timer about to end.
+            if final is not None:
+                return final
+            if self._text is not None:
+                return ("text", self._text.serial)
+            return short or ("icon", "muted")
         if state == "hearing":
             return ("listen",)
         if state == "thinking":
@@ -756,6 +819,12 @@ class Director:
             return ("speak",)
         if now < self._frown_until:
             return ("icon", "frown")
+        if state == "listening":
+            confirm = self._confirm_plan(snap, now)
+            if confirm is not None:
+                return confirm
+            if final is not None:
+                return final
         if self._text is not None:
             return ("text", self._text.serial)
         if now < self._clock_until:
@@ -765,42 +834,56 @@ class Director:
             if weather is not None:
                 key = (_ident(snap.card.get("id")), _ident(snap.card.get("shown_at")))
                 first = self._card_first_seen.get(key, now)
-                if now - first <= 120.0:
+                if now - first <= (CARD_OVER_TIMER_SECONDS if short is not None else 120.0):
                     return ("weather", weather[0], weather[1])
         if state in ("down",) :
             return ("icon", "warning")
         if state == "starting":
             return ("blank",)
-        if snap.hub_connected is False:
-            return ("icon", "offline")
-        if state == "listening" and self.cfg.mouth.timers:
-            left = self._timer_left(snap)
-            if left is not None:
-                whole = int(math.ceil(left))
-                return ("timer", whole // 60, whole % 60) if whole < 100 * 60 else ("blank",)
-        if state == "listening" and now < self._smile_until and self.cfg.mouth.smile_after:
+        if state == "listening" and short is not None:
+            return short                                    # timers ring without the hub
+        if state == "listening" and snap.hub_connected is not False and now < self._smile_until \
+                and self.cfg.mouth.smile_after:
             return ("smile",)
+        return self._idle_plan(snap, now)
+
+    def _idle_plan(self, snap: Snapshot, now: float) -> tuple:
+        """The face with nothing going on, taking turns with a long timer and the next alarm."""
         idle = self.cfg.mouth.idle
         night_quiet = self._night() and not self.cfg.night.clock
-        if idle == "info" and not night_quiet:
-            return self._info_plan(snap, now)
-        if idle == "clock" and not night_quiet:
-            return ("clock",) + self._clock_key(snap)
-        if snap.now_playing and snap.now_playing.get("state") == "playing":
-            return ("icon", "music")
-        if snap.unread > 0 and self.cfg.messages.notifications:
-            return ("icon", "mail")
-        if idle == "smile" and not night_quiet:
-            return ("smile",)
-        return ("blank",)
-
-    def _info_plan(self, snap: Snapshot, now: float) -> tuple:
-        """The time, the date and the temperature, one after the other."""
-        weather = self.weather.current(now)
-        pages = [(float(self.cfg.info.time_seconds), ("clock",) + self._clock_key(snap)),
-                 (float(self.cfg.info.date_seconds), ("date", date_text(self._local()))),
-                 (float(self.cfg.info.weather_seconds) if weather else 0.0,
-                  ("weather",) + weather if weather else ("blank",))]
+        offline = snap.hub_connected is False
+        if idle == "info" and not night_quiet and not offline:
+            pages = self._info_pages(snap, now)
+        else:
+            if offline:
+                base: tuple = ("icon", "offline")
+            elif idle == "clock" and not night_quiet:
+                base = ("clock",) + self._clock_key(snap)
+            elif snap.now_playing and snap.now_playing.get("state") == "playing":
+                base = ("icon", "music")
+            elif snap.unread > 0 and self.cfg.messages.notifications:
+                base = ("icon", "mail")
+            elif idle == "smile" and not night_quiet:
+                base = ("smile",)
+            else:
+                base = ("blank",)
+            pages = [(IDLE_PAGE_SECONDS, base)]
+        alarm = self._next_alarm(snap)
+        timers = self._timers(snap) if snap.state == "listening" else []
+        timer = self._timer_plan(timers[0], len(timers) - 1) if timers else None
+        if night_quiet:
+            # A dark room stays nearly dark: one LED says an alarm is set, a running timer is glimpsed now and then.
+            plan = pages[0][1]
+            if alarm is not None and plan == ("blank",):
+                plan = ("alarmdot",)
+            if timer is None:
+                return plan
+            pages = [(NIGHT_DARK_PAGE_SECONDS, plan), (NIGHT_TIMER_PAGE_SECONDS, timer)]
+        else:
+            if timer is not None:
+                pages.append((LONG_TIMER_PAGE_SECONDS, timer))
+            if alarm is not None:
+                pages.append((ALARM_PAGE_SECONDS, self._alarm_plan(snap, alarm)))
         total = sum(seconds for seconds, _ in pages)
         if total <= 0:
             return ("blank",)
@@ -811,9 +894,92 @@ class Director:
             at -= seconds
         return pages[0][1]
 
+    def _info_pages(self, snap: Snapshot, now: float) -> List[Tuple[float, tuple]]:
+        """The time, the date and the temperature, one after the other."""
+        weather = self.weather.current(now)
+        return [(float(self.cfg.info.time_seconds), ("clock",) + self._clock_key(snap)),
+                (float(self.cfg.info.date_seconds), ("date", date_text(self._local()))),
+                (float(self.cfg.info.weather_seconds) if weather else 0.0,
+                 ("weather",) + weather if weather else ("blank",))]
+
+    # -- alarms and timers on the mouth --------------------------------------------------------
+
+    def _timer_plan(self, item: Item, more: int = 0) -> tuple:
+        left = max(0, int(math.ceil(item.due - self._local().timestamp())))
+        if left >= 100 * 60:
+            left = min(99 * 3600 + 59 * 60, int(math.ceil(left / 60.0)) * 60)    # shown in minutes: redrawn each minute
+        bar = None
+        if item.duration:
+            bar = max(1 if left else 0, min(WIDTH, int(math.ceil(WIDTH * left / item.duration))))
+        return ("timer", left, bar, more)
+
+    def _short_timer(self, snap: Snapshot) -> Optional[tuple]:
+        """The timer about to end, which keeps the mouth until it does."""
+        timers = self._timers(snap)
+        if not timers or timers[0].due - self._local().timestamp() > float(self.cfg.mouth.timer_focus_minutes) * 60.0:
+            return None
+        return self._timer_plan(timers[0], len(timers) - 1)
+
+    def _alarm_plan(self, snap: Snapshot, item: Item) -> tuple:
+        due = datetime.fromtimestamp(item.due)
+        return ("alarm", due.hour, due.minute, self._twelve_hour(snap), item.state == "snoozed")
+
+    def _confirm_pages(self, snap: Snapshot, news: News) -> List[Tuple[float, tuple]]:
+        item = news.item
+        if news.what == "cancelled":
+            return [(3.0, ("cancelled", item.kind))]
+        if item.kind == "timer":
+            return [(4.0, self._timer_plan(item))]
+        pages = [(4.0, self._alarm_plan(snap, item))]
+        if item.due - self._local().timestamp() > 24 * 3600:
+            pages.insert(0, (1.5, ("date", date_text(datetime.fromtimestamp(item.due)))))    # not today's, nor tomorrow's
+        return pages
+
+    def _confirm_plan(self, snap: Snapshot, now: float) -> Optional[tuple]:
+        """What was just set, snoozed or cancelled, shown once the conversation about it is over."""
+        if self._confirm is None:
+            return None
+        news, heard = self._confirm
+        if self._confirm_since is None:
+            if now - heard > CONFIRM_WAIT:
+                self._confirm = None
+                return None
+            self._confirm_since = self._confirmed_at = now
+            if self._text is not None and self._text.source == "reply":
+                self._text = None
+            self._queue = deque(item for item in self._queue if item.source != "reply")
+        at = now - self._confirm_since
+        for seconds, plan in self._confirm_pages(snap, news):
+            if at < seconds:
+                return plan
+            at -= seconds
+        self._confirm = None
+        return None
+
+    def _ring_plan(self, snap: Snapshot, now: float) -> tuple:
+        """Something rings: its name, if it has one, then bells and the time (a timer: bells and `0:00`)."""
+        item = self._alarm_item
+        if item is not None and self._ring_kind == "reminder":
+            return ("text", item.serial)
+        words = sum(protocol.scroll_seconds(chunk, self._scroll_step()) for chunk in item.chunks) if item else 0.0
+        at = (now - self._ring_since) % (words + RING_SECONDS)
+        if item is not None:
+            if at < words:
+                return ("text", item.serial)
+            item.index, item.started = 0, False             # read from the start next time
+        at -= words
+        if self._ring_kind == "timer":
+            frame = int(at / ZERO_FRAME_SECONDS)
+            return ("timer", 0, None, 0) if frame % 2 == 0 else ("ring", frame // 2 % 2)
+        if at < RING_BELLS_SECONDS:
+            return ("ring", int(at / RING_FRAME_SECONDS) % 2)
+        local = self._local()
+        return ("clock", local.hour, local.minute, self._twelve_hour(snap))
+
     def _clock_key(self, snap: Snapshot) -> tuple:
         local = self._local()
-        return (local.hour, local.minute, self._twelve_hour(snap))
+        key = (local.hour, local.minute, self._twelve_hour(snap))
+        return key + (True,) if self._next_alarm(snap) is not None else key        # a dot: an alarm is set
 
     # ------------------------------------------------------------------------------------------
     # applying a plan: only what changed
@@ -878,7 +1044,7 @@ class Director:
     def _apply_mouth_level(self, now: float) -> None:
         if not self._effects:
             return
-        wanted = int(self.cfg.night.mouth_level) if self._night() else MOUTH_DAY_LEVEL
+        wanted = int(self.cfg.night.mouth_level) if self._night() and not self._ringing else MOUTH_DAY_LEVEL
         if wanted != self._mouth_level or now - self._mouth_level_at >= MOUTH_LEVEL_EVERY:
             self._mouth_level, self._mouth_level_at = wanted, now
             self.link.send(protocol.mouth_level(wanted), key="mouth.level")
@@ -938,8 +1104,19 @@ class Director:
         elif kind == "date":
             send("mouth.reset")
             send("mouth.text=" + plan[1])
-        elif kind == "timer":
-            for line in protocol.icon_lines(glyphs.countdown_face(plan[1], plan[2])):
+        elif kind in ("timer", "alarm", "ring", "cancelled", "alarmdot"):
+            if kind == "timer":
+                face = glyphs.countdown_face(plan[1], bar=plan[2], more=plan[3])
+            elif kind == "alarm":
+                face = glyphs.alarm_face(plan[1], plan[2], twelve=plan[3], snoozed=plan[4])
+            elif kind == "ring":
+                face = glyphs.ringing_face(plan[1])
+            elif kind == "cancelled":
+                face = glyphs.cancelled_face(plan[1])
+            else:
+                face = blank()
+                face.set(WIDTH - 1, HEIGHT - 1)
+            for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "smile":
             for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS["smile"])):
@@ -959,8 +1136,10 @@ class Director:
                 send("mouth.talk")
                 self._shape_sent, self._shape_at = None, 0.0
         elif kind == "clock":
-            hour, minute, twelve = plan[1], plan[2], plan[3]
-            for line in protocol.icon_lines(glyphs.time_face(hour, minute, twelve=twelve)):
+            face = glyphs.time_face(plan[1], plan[2], twelve=plan[3])
+            if len(plan) > 4:
+                face.set(WIDTH - 1, 0)                          # an alarm is set
+            for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "icon":
             for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS[plan[1]])):
@@ -991,7 +1170,7 @@ class Director:
         self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
                                            and snap.alive and snap.state == "listening" and not snap.busy
                                            and snap.hub_connected is not False and not self.mic_muted))
-        if self._mouth and self._mouth[0] in ("icon", "clock", "weather", "smile", "blank", "date", "timer") and now - self._mouth_drawn_at >= REASSERT_SECONDS:
+        if self._mouth and self._mouth[0] in STILL_FACES and now - self._mouth_drawn_at >= REASSERT_SECONDS:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)
         self._animate_speech(snap, now)
@@ -1115,7 +1294,8 @@ class Director:
         phase = (now % PULSE_PERIOD) / PULSE_PERIOD
         wave = 1.0 - abs(2.0 * phase - 1.0)             # 0 up to 1 and down again
         low = 2
-        level = int(round(low + (self._base_level() - low) * wave))
+        high = self.user_level if self._ringing else self._base_level()
+        level = int(round(low + (high - low) * wave))
         self._send_level(level, now)
         self._eyes = self._eyes._replace(level=max(1, min(30, level)))
 
@@ -1149,7 +1329,7 @@ class Director:
             self._next_blink = max(self._next_blink, now + 0.8)        # and soon after, as people do
             self._double_blink = False
             return
-        resting = state == "listening" and mouth is not None and mouth[0] in ("blank", "clock", "icon", "smile", "weather", "date", "timer")
+        resting = state == "listening" and mouth is not None and mouth[0] in STILL_FACES
         if not resting:
             self._next_glance = max(self._next_glance, now + 5.0)
         elif now >= self._next_glance and self._unlook is None:

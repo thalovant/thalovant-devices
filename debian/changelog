@@ -1,3 +1,16 @@
+thalovant-devices (0.12.0) unstable; urgency=medium
+
+  * Mark 1 alarms and timers: a timer's last ten minutes keep the mouth, with a
+    bar and a dot per other timer; longer timers and a coming alarm take turns
+    with the idle face; setting, snoozing and cancelling are confirmed with a
+    picture; a ring is bells and the time, with the name read between, and what
+    it says of itself is not scrolled afterwards.
+  * The port to the satellite is read safely by the several threads that share
+    it; the Bonnet's night-time ticks at a timer's end are not dimmer than the
+    ones before.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:55:00 -0500
+
 thalovant-devices (0.11.0) unstable; urgency=medium
 
   * A request that failed shows: three red blinks on the lamp; amber eyes and

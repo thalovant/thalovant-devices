@@ -23,7 +23,10 @@ mark1:                           # the Mycroft Mark 1 faceplate
   mouth:
     idle: blank                  # blank | clock | smile | info (time, date and temperature in turn)
     # smile_after: true          # a short smile when a conversation ends
-    # timers: true               # a running timer counts down on the idle mouth
+    # timers: true               # running timers count down on the mouth
+    # timer_focus_minutes: 10    # a timer this close to its end keeps the mouth; before, it takes turns
+    # alarms: true               # a coming alarm takes turns with the idle face
+    # alarm_ahead_hours: 18      # ... when it is due this soon
     # lips: true                 # firmware 1.6: speaking draws lips of every size (false: seven shapes)
     # scroll_ms: 110             # firmware 1.6: a scrolling text moves one LED this often
   clock:

@@ -428,10 +428,10 @@ class NewFirmwareTests(unittest.TestCase):
         due = b.local.timestamp() + 272.4
         alarms = {"ringing": None, "paused": False, "next": {"kind": "timer", "id": "t", "due": due, "state": "scheduled"}}
         b.advance(1.0, b.snap("listening", alarms=alarms))
-        self.assertEqual(b.director._mouth, ("timer", 4, 33))
+        self.assertEqual(b.director._mouth, ("timer", 273, None, 0))
         b.local = datetime.fromtimestamp(due - 7)
         b.advance(0.5)
-        self.assertEqual((b.director._mouth, b.director._eyes.color), (("timer", 0, 7), d.AMBER))
+        self.assertEqual((b.director._mouth, b.director._eyes.color), (("timer", 7, None, 0), d.AMBER))
         b.local = datetime.fromtimestamp(due + 1)
         b.advance(0.5)
         self.assertNotEqual(b.director._mouth[0], "timer")
@@ -443,9 +443,9 @@ class NewFirmwareTests(unittest.TestCase):
         off.advance(1.0, off.snap("listening", alarms={"ringing": None, "paused": False,
                     "next": {"kind": "timer", "id": "t", "due": off.local.timestamp() + 60, "state": "scheduled"}}))
         self.assertNotEqual(off.director._mouth[0], "timer")
-        for minutes, seconds in ((99, 59), (0, 0), (10, 8)):
-            face = glyphs.countdown_face(minutes, seconds)
-            self.assertTrue(any("#" in row for row in face.text()), (minutes, seconds))
+        for left in (99 * 60 + 59, 0, 10 * 60 + 8, 100 * 60, 23 * 3600 + 59 * 60):
+            face = glyphs.countdown_face(left, bar=32, more=5)
+            self.assertTrue(all(row[-2] == "." for row in face.text()[:7]), left)     # the digits never reach the dots
 
     def test_the_wake_word_turns_the_eyes_cyan_at_once(self):
         b = self.expressive()
@@ -689,11 +689,54 @@ class AlarmTests(unittest.TestCase):
         self.assertEqual(b.arduino.eyes.bright, 30)
         self.assertEqual(lit(b.mouth()), 0)
 
-    def test_a_timer_without_a_label_says_timer(self):
+    def faces(self, b, seconds, snap):
+        """Every picture the mouth is told to show over `seconds`, in order, without repeats."""
+        seen = []
+        for _ in range(int(seconds / 0.1)):
+            b.advance(0.1, snap)
+            if not seen or seen[-1] != b.director._mouth:
+                seen.append(b.director._mouth)
+        return seen
+
+    def test_a_timer_without_a_label_flashes_zero_and_rings_bells(self):
         b = Bench()
         b.advance(2.5, b.snap("listening"))
-        b.advance(1.0, b.snap("listening", alarms=self.ringing("timer", "")))
-        self.assertEqual(b.arduino.mouth.text, "TIMER")
+        seen = self.faces(b, 4.0, b.snap("listening", alarms=self.ringing("timer", "")))
+        self.assertEqual(seen[:4], [("timer", 0, None, 0), ("ring", 0), ("timer", 0, None, 0), ("ring", 1)])
+        self.assertEqual(b.mouth_bitmap().width, 32)
+
+    def test_an_alarm_without_a_label_rings_bells_then_shows_the_time(self):
+        b = Bench()
+        b.advance(2.5, b.snap("listening"))
+        seen = self.faces(b, 8.5, b.snap("listening", alarms=self.ringing(label="")))
+        self.assertEqual(seen[:3], [("ring", 0), ("ring", 1), ("ring", 0)])
+        clock = seen.index(("clock", 14, 30, False))
+        self.assertEqual(seen[clock + 1], ("ring", 0))                          # and round again
+
+    def test_a_label_is_read_between_the_bells(self):
+        b = Bench()
+        b.advance(2.5, b.snap("listening"))
+        kinds = [face[0] for face in self.faces(b, 20.0, b.snap("listening", alarms=self.ringing(label="Pasta")))]
+        self.assertEqual(kinds[0], "text")
+        again = kinds.index("text", kinds.index("ring"))
+        self.assertIn("ring", kinds[again:])
+        self.assertEqual(len([l for l in b.link.sent if l == "mouth.text=PASTA"]), kinds.count("text"))
+
+    def test_a_ring_at_night_is_as_bright_as_by_day(self):
+        b = Bench(local=datetime(2026, 11, 22, 23, 30))
+        b.advance(2.5, b.snap("listening"))
+        self.assertLess(b.arduino.eyes.bright, 30)
+        levels = set()
+        for _ in range(30):
+            b.advance(0.1, b.snap("listening", alarms=self.ringing()))
+            levels.add(b.arduino.eyes.bright)
+        self.assertGreater(max(levels), 25)
+
+    def test_a_reminder_is_still_its_words(self):
+        b = Bench()
+        b.advance(2.5, b.snap("listening"))
+        b.advance(1.0, b.snap("listening", alarms=self.ringing("reminder", "")))
+        self.assertEqual(b.arduino.mouth.text, "REMINDER")
 
     def test_a_paused_ring_gives_the_face_to_the_conversation(self):
         b = Bench()

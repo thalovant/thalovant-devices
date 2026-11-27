@@ -53,11 +53,11 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | hearing you (wake word heard) | cyan | a wavy line |
 | thinking | violet, squinting | a dot going to and fro |
 | speaking | brand blue, open | lips, following the voice's own timeline when the satellite publishes one |
-| ringing an alarm or a timer | pulsing amber | its label, scrolling, until it stops |
+| ringing an alarm or a timer | pulsing amber, as bright as by day | bells, then the time (a timer: bells and `0:00`), with its name read between |
 | out of reach (hub down, satellite down) | amber (dim when the satellite is down) | an offline mark, or a warning triangle |
 | holding unread notifications | blinking yellow | a small envelope |
 | told a request failed | amber while the apology is said | a frown after it |
-| running a timer | amber in its last ten seconds | the time left (`mouth.timers`) |
+| running a timer | amber in its last ten seconds | the time left ([alarms and timers](docs/mark1.md#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 
 Besides the states:

@@ -156,8 +156,13 @@ SCHEMA: Dict[str, Any] = {
             "smile_after": Field("bool", True),
             # Firmware 1.6: speaking moves lips of every size, drawn from the sound (false: the seven shapes).
             "lips": Field("bool", True),
-            # A running timer counts down on the idle mouth.
+            # A running timer counts down on the idle mouth: all the time in its last `timer_focus_minutes`, and in
+            # turn with the idle face before that.
             "timers": Field("bool", True),
+            "timer_focus_minutes": Field("int", 10, lo=0, hi=99),
+            # An alarm due within `alarm_ahead_hours` takes turns with the idle face (at night: one LED).
+            "alarms": Field("bool", True),
+            "alarm_ahead_hours": Field("int", 18, lo=1, hi=48),
             # Firmware 1.6: how long a scrolling text takes to move one LED (older firmware: always 150).
             "scroll_ms": Field("int", 110, lo=40, hi=400),
         },

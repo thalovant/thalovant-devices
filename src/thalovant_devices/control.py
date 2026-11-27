@@ -66,6 +66,9 @@ class ControlClient:
     def __init__(self, endpoint: Any, *, opener: Optional[Callable[..., Any]] = None) -> None:
         self._where = endpoint if callable(endpoint) else (lambda: Path(endpoint))
         self._open = opener or _local_opener()
+        #: One client serves several threads (the buttons, the weather, the alarms): the port and token are read
+        #: and replaced together.
+        self._lock = threading.Lock()
         self._base: Optional[str] = None
         self._token = ""
         self._loaded_from: Optional[Path] = None
@@ -91,6 +94,11 @@ class ControlClient:
         self._token = token
         self._loaded_from = path
 
+    def _forget(self) -> None:
+        """Read the endpoint file again before the next request."""
+        with self._lock:
+            self._base = None
+
     def call(self, method: str, route: str, body: Optional[Dict[str, Any]] = None,
              timeout: float = TIMEOUT_SECONDS) -> Dict[str, Any]:
         """One request; raises ControlError when the satellite cannot be reached.
@@ -100,11 +108,13 @@ class ControlClient:
         may have been done, and doing a volume step or a button press twice is not a retry.
         """
         for attempt in (0, 1):
-            if self._base is None or self._loaded_from != self.endpoint:
-                self._load()
+            with self._lock:
+                if self._base is None or self._loaded_from != self.endpoint:
+                    self._load()
+                base, token = self._base or "", self._token
             data = json.dumps(body).encode() if body is not None else None
-            request = Request((self._base or "") + route, data=data, method=method, headers={
-                "Authorization": "Bearer " + self._token,
+            request = Request(base + route, data=data, method=method, headers={
+                "Authorization": "Bearer " + token,
                 "Content-Type": "application/json",
             })
             try:
@@ -114,7 +124,7 @@ class ControlClient:
                 return parsed if isinstance(parsed, dict) else {}
             except HTTPError as error:
                 if error.code == 401 and attempt == 0:
-                    self._base = None          # a new satellite, a new token
+                    self._forget()             # a new satellite, a new token
                     continue
                 try:
                     parsed = json.loads(error.read() or b"null")
@@ -125,15 +135,14 @@ class ControlClient:
                 return {"ok": False, "kind": "http_%d" % error.code}
             except (ConnectionRefusedError, URLError) as error:
                 if isinstance(error, URLError) and not isinstance(error.reason, ConnectionRefusedError):
-                    self._base = None
+                    self._forget()
                     raise ControlError("the satellite did not answer (%s)" % type(error.reason).__name__) from error
-                self._base = None              # nothing was listening: it restarted on another port, or is gone
+                self._forget()                 # nothing was listening: it restarted on another port, or is gone
                 if attempt == 0:
-                    self._load()
-                    continue
+                    continue                   # the endpoint file is read again
                 raise ControlError("the satellite is not listening") from error
             except (OSError, ValueError, http.client.HTTPException) as error:
-                self._base = None
+                self._forget()
                 raise ControlError("the satellite did not answer (%s)" % type(error).__name__) from error
         raise ControlError("the satellite did not answer")
 
@@ -188,6 +197,17 @@ class Actions:
             log.warning("control: %s", error)
             return False
         return bool(answer.get("ok"))
+
+    def alarms(self) -> Optional[list]:
+        """Every alarm, timer and reminder the satellite holds, or None when it cannot say. Blocks: call it from a
+        thread."""
+        try:
+            answer = self.client.call("GET", "/v1/alarms")
+        except ControlError as error:
+            log.debug("control: %s", error)
+            return None
+        items = answer.get("items")
+        return items if isinstance(items, list) else None
 
     def mic(self, muted: bool) -> None:
         self._submit(lambda: self._call("POST", "/v1/mic", {"muted": bool(muted)}))
