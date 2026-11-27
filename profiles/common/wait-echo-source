@@ -1,0 +1,4 @@
+#!/bin/sh
+# The satellite falls back to the raw microphone if the echo-cancelled source is not there yet: wait for it.
+for i in $(seq 1 {{WAIT_TRIES}}); do pw-cli ls Node 2>/dev/null | grep -q "{{ECHO_SOURCE}}" && exit 0; sleep 0.5; done
+echo "{{ECHO_SOURCE}} did not appear in {{WAIT_SECONDS}} s" >&2; exit 1

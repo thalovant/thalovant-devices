@@ -149,6 +149,11 @@ What is different, read from the plugins' code:
   off). A legacy `button_event` of `mycroft.mic.mute.toggle`
   becomes `button: none`; any other unknown event is dropped and the new default (`action`) is used.
 
+## Setting up a board
+
+[profiles/](profiles/README.md) lists what each board needs beyond a fresh Raspberry Pi OS (boot settings, audio,
+services, mixer levels), and a tool that compares a board with its list or sets it up.
+
 ## Network
 
 [tools/net-keeper](tools/net-keeper/README.md) keeps a board on a good Wi-Fi connection: a small timer that returns it to

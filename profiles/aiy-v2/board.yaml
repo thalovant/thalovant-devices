@@ -1,0 +1,54 @@
+# AIY Voice Kit v2 (Voice Bonnet) on a Pi Zero 2 W (512 MB). Captured from a running board, 2026-11-27.
+title: AIY Voice Kit v2 on a Pi Zero 2 W
+match: {model: "Raspberry Pi Zero 2", hat: "AIY VoiceBonnet"}
+packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dnsmasq-base]
+manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
+drivers:                                       # the Bonnet's kernel modules and its sample-rate converters
+  script: drivers/aiy-voicebonnet/install.sh
+  dkms: aiy-voicebonnet
+  services: [aiy-bonnet-audio.service, aiy-bonnet-leds.service]
+boot:                                          # 512 MB: the display driver and its memory go
+  filters: [pi02, pi0, pi0w]                 # config.txt sections that name this model
+  set: [dtparam=audio=off, camera_auto_detect=0, display_auto_detect=0, gpu_mem=16, dtoverlay=disable-bt, "dtoverlay=cma,cma-size=16777216"]
+  remove: [dtoverlay=vc4-kms-v3d, max_framebuffers, disable_fw_kms_setup]
+  cmdline_add: [fw_devlink=permissive]
+  overclock: [arm_freq=1200, over_voltage=2]   # only with --overclock; 1300 hung or throttled without a heatsink
+files:
+  - {src: common/50-realtime.conf, dest: "/etc/systemd/system/user@{{UID}}.service.d/50-realtime.conf"}
+  - {src: common/cpu-performance.service, dest: /etc/systemd/system/cpu-performance.service}
+  - {src: common/90-thalovant-voice-small.conf, dest: /etc/sysctl.d/90-thalovant-voice.conf}
+  - {src: common/91-thalovant-network.conf, dest: /etc/sysctl.d/91-thalovant-network.conf}
+  - {src: common/90-dnsmasq.conf, dest: /etc/NetworkManager/conf.d/90-dnsmasq.conf}
+  - {src: common/99-wifi-powersave-off.conf, dest: /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf}
+  - {src: common/40-clock-small.conf, dest: ~/.config/pipewire/pipewire.conf.d/40-aiy-clock.conf}
+  - {src: common/60-echo-cancel-aiy.conf, dest: ~/.config/pipewire/pipewire.conf.d/60-aiy-echo-cancel.conf}
+  - {src: common/50-softmixer.conf, dest: ~/.config/wireplumber/wireplumber.conf.d/50-aiy-softmixer.conf}
+  - {src: common/51-nosuspend.conf, dest: ~/.config/wireplumber/wireplumber.conf.d/51-aiy-nosuspend.conf}
+  - {src: common/wait-echo-source, dest: ~/.local/bin/aiy-wait-echo-source, mode: "755"}
+  - {src: common/voice-pipewire.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/pipewire.conf}
+  - {src: common/speech-sync.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/speech-sync.conf}
+  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf,
+     when: remote_tts}                       # only where voice.yaml names another computer for speech
+vars: {ECHO_SOURCE: aiy_echo_source, WAIT_SCRIPT: aiy-wait-echo-source, WAIT_TRIES: 120, WAIT_SECONDS: 60}
+speech_delay_ms: 270
+directories: [{path: ~/.local/state/thalovant, mode: "700"}]
+services:
+  enable: [cpu-performance.service, thalovant-aiy.service]
+  disable: [bluetooth.service]
+  mask: [getty@tty1.service]
+  user_enable: [pipewire.service, pipewire.socket, wireplumber.service]
+  user_mask: [pipewire-pulse.service, pipewire-pulse.socket, mpris-proxy.service, filter-chain.service]
+audio:
+  nodes: [alsa_input.platform-soc_sound.stereo-fallback, alsa_output.platform-soc_sound.stereo-fallback]
+  source_volume: 1.0          # the Bonnet's own input boost does the work (drivers/aiy-voicebonnet/aiy-bonnet-audio)
+  sink_volume: 1.0
+voice:
+  needs: "0.12.67"             # the first satellite that knows every setting here
+  settings:                   # what this hardware needs, whoever owns it
+    audio: {backend: pipewire, input: aiy_echo_source, output: default}
+    wake: {barge_in: true, follow_up_ms: 4000}
+    speech: {tts_polish: true, first_chunk_max_chars: 0, silence_ms: 560, keep_seconds: 120}
+    hub: {heartbeat_seconds: 40}
+  starting:                   # measured on one unit: written only where voice.yaml has nothing; calibration adjusts them
+    speech: {rms_threshold: 250}
+    wake: {barge_in_threshold: 0.7, follow_up_settle_ms: 1500}
