@@ -4,7 +4,7 @@
 
 | The satellite is | Lamp |
 | --- | --- |
-| hearing you | steady and bright, from the moment of the wake word or the press (`color`) |
+| hearing you | steady and bright, from the moment of the wake word or the press (`color`); after a short white flash on the multicolor LED driver |
 | thinking | a quick pulse, 0.9 s (blue on the Bonnet: `thinking_color`) |
 | speaking | moving with the sound, bright on the loud parts, dim in the gaps (teal on the Bonnet: `speaking_color`); without the satellite's speech timeline a slow breath |
 | waiting | off, after a 0.4 s fade |
@@ -12,6 +12,19 @@
 | ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
 | out of reach: the hub is down, or the satellite is (`extras`) | one short amber flash every eight seconds (two short blinks on a plain LED) |
 | holding an unread notification (`extras`) | blinking, 0.6 s lit and 0.6 s dark, yellow on the Bonnet |
+| starting (`extras`) | a slow dim breath, blue on the Bonnet |
+| told a request failed (`extras`) | three quick blinks, red on the Bonnet |
+| changing the volume (`extras`) | for a moment as bright as the volume is loud, white on the Bonnet |
+| running a timer (`extras`) | a short dim blink every five seconds, every second in the last ten, blue on the Bonnet |
+
+The starting, offline, notification and timer signals are dimmed at night (`night_start`, `night_end`,
+`night_brightness`: 22:00 to 06:00 at 0.35; a signal that is already faint keeps enough light to be seen, and 0 turns
+these off at night). A waiting notification keeps the lamp from a running timer until the timer's last ten seconds, and
+the lamp ticks for a timer only while it is the next thing due (an alarm or a reminder due first has the satellite
+name that instead).
+
+The white flash at the wake word, and a turn's colours flowing into each other, are for a Bonnet on the kernel's own
+LED driver (`/sys/class/leds/…/multi_intensity`); on Google's image (`aiy.sysfs`) the chip changes at once.
 
 To move with the sound the satellite must describe its speech: give its unit
 `Environment=THALOVANT_SPEECH_SYNC_FILE=%h/.local/state/thalovant/speech-sync.json`, keep that folder writable by its

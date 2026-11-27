@@ -385,6 +385,75 @@ class NewFirmwareTests(unittest.TestCase):
             b = self.expressive(sleep_after=setting)
             self.assertIn(said, b.link.sent, setting)
 
+    def test_a_failed_request_turns_the_eyes_amber_and_then_frowns(self):
+        b = self.expressive()
+        b.advance(0.5, b.snap("thinking"))
+        b.advance(0.8, b.snap("speaking", errors=1))
+        self.assertEqual(b.director._eyes.color, d.AMBER)
+        since = len(b.link.sent)
+        b.advance(0.8, b.snap("listening", errors=1))
+        self.assertEqual(b.director._mouth, ("icon", "frown"))
+        self.assertEqual(b.director._eyes.color, d.AMBER)
+        b.advance(d.FROWN_SECONDS, b.snap("listening", errors=1))
+        self.assertNotEqual(b.director._mouth, ("icon", "frown"))
+        self.assertEqual(b.director._eyes.color, tuple(b.cfg.eyes.color))
+        calm = Bench()
+        calm.advance(3.0, calm.snap("listening", errors=7))               # an old count when this program started
+        self.assertNotEqual(calm.director._mouth, ("icon", "frown"))
+
+    def test_a_failure_does_not_carry_into_the_next_request(self):
+        for first in ("hearing", "thinking"):
+            b = self.expressive()
+            b.advance(0.5, b.snap("thinking"))
+            b.advance(0.5, b.snap("speaking", errors=1))
+            self.assertEqual(b.director._eyes.color, d.AMBER)
+            b.advance(0.5, b.snap(first if first == "hearing" else "listening", errors=1))
+            if first == "thinking":
+                b.advance(0.5, b.snap("thinking", errors=1))
+            b.advance(0.5, b.snap("thinking", errors=1))
+            self.assertEqual(b.director._eyes.color, d.VIOLET, first)
+            b.advance(0.5, b.snap("speaking", errors=1))
+            b.advance(0.5, b.snap("listening", errors=1))
+            self.assertNotEqual(b.director._mouth, ("icon", "frown"), first)
+
+    def test_a_failure_just_after_the_quiet_weather_question_still_shows(self):
+        b = self.expressive()
+        b.director.weather._asking_until = b.t + 20.0
+        b.advance(0.5, b.snap("thinking"))
+        b.advance(0.5, b.snap("speaking", errors=1))
+        self.assertEqual(b.director._eyes.color, d.AMBER)
+
+    def test_a_running_timer_counts_down_on_the_mouth_and_ends_amber(self):
+        b = self.expressive(mouth={"idle": "info"})
+        due = b.local.timestamp() + 272.4
+        alarms = {"ringing": None, "paused": False, "next": {"kind": "timer", "id": "t", "due": due, "state": "scheduled"}}
+        b.advance(1.0, b.snap("listening", alarms=alarms))
+        self.assertEqual(b.director._mouth, ("timer", 4, 33))
+        b.local = datetime.fromtimestamp(due - 7)
+        b.advance(0.5)
+        self.assertEqual((b.director._mouth, b.director._eyes.color), (("timer", 0, 7), d.AMBER))
+        b.local = datetime.fromtimestamp(due + 1)
+        b.advance(0.5)
+        self.assertNotEqual(b.director._mouth[0], "timer")
+        alarms["next"]["kind"] = "alarm"
+        b.local = datetime.fromtimestamp(due - 30)
+        b.advance(0.5, b.snap("listening", alarms=alarms))
+        self.assertNotEqual(b.director._mouth[0], "timer")
+        off = self.expressive(mouth={"timers": False})
+        off.advance(1.0, off.snap("listening", alarms={"ringing": None, "paused": False,
+                    "next": {"kind": "timer", "id": "t", "due": off.local.timestamp() + 60, "state": "scheduled"}}))
+        self.assertNotEqual(off.director._mouth[0], "timer")
+        for minutes, seconds in ((99, 59), (0, 0), (10, 8)):
+            face = glyphs.countdown_face(minutes, seconds)
+            self.assertTrue(any("#" in row for row in face.text()), (minutes, seconds))
+
+    def test_the_wake_word_turns_the_eyes_cyan_at_once(self):
+        b = self.expressive()
+        since = len(b.link.sent)
+        b.advance(0.5, b.snap("hearing"))
+        eyes = [l for l in b.link.sent[since:] if l.startswith(("eyes.fade", "eyes.color"))]
+        self.assertEqual(eyes[:3], ["eyes.fade=0", "eyes.color=%d" % pack(d.CYAN), "eyes.fade=180"])
+
     def test_firmware_1_5_gets_neither_lips_nor_settings(self):
         b = self.bench()
         b.advance(1.0, b.snap("speaking"))
