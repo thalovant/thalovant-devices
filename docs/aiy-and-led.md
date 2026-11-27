@@ -10,10 +10,10 @@
 | waiting | off, after a 0.4 s fade |
 | muted (the button held for 3 s) | solid, red on the Bonnet, until held again (an alarm still blinks) |
 | ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
-| out of reach: the hub is down, or the satellite is (`extras`) | one short amber flash every eight seconds (two short blinks on a plain LED) |
+| out of reach: the hub is down, or the satellite is (`extras`) | two short blinks every eight seconds, amber on the Bonnet (one flash with Google's own driver, `aiy.sysfs`) |
 | holding an unread notification (`extras`) | blinking, 0.6 s lit and 0.6 s dark, yellow on the Bonnet |
 | starting (`extras`) | a slow dim breath, blue on the Bonnet |
-| told a request failed (`extras`) | three quick blinks, red on the Bonnet |
+| told a spoken request failed (`extras`) | three quick blinks, red on the Bonnet |
 | changing the volume (`extras`) | for a moment as bright as the volume is loud, white on the Bonnet |
 | running a timer (`extras`) | a short dim blink every five seconds, every second in the last ten, blue on the Bonnet |
 
@@ -36,7 +36,7 @@ is gamma-corrected so that a breath looks even. `pulse: false` keeps the lamp st
 
 `wakeword_only: true` lights the lamp only while the satellite is *hearing* you, not while it thinks or speaks.
 (That is what the OVOS plugins did in practice, because they turned the lamp off at the end of recording; their READMEs, and
-this daemon's default, say on until the turn ends.) `extras: false` leaves only the listening light.
+this daemon's default, say on until the turn ends.) `extras: false` leaves only the turn's light and the mute's.
 
 ## The Bonnet (`aiy`)
 
@@ -45,8 +45,8 @@ driver). `drivers/aiy-voicebonnet/install.sh` adds them with DKMS; see that dire
 Linux multicolor LED (`/sys/class/leds/rgb:status`), which the daemon uses (`aiy.multicolor`); the older register-file
 interface of Google's own image (`aiy.sysfs`) is still understood.
 
-The RGB LED in the button is a KTD2026 behind a kernel driver that exposes
-`/sys/class/leds/ktd202x:led1/device/registers`. `thalovant-devices` writes the same register lines the `aiy` Python
+The RGB LED in the button is a KTD2026. On Google's own image its kernel driver exposes
+`/sys/class/leds/ktd202x:led1/device/registers`, and `thalovant-devices` writes the same register lines the `aiy` Python
 package does (`tflash`, `pwm1`, `trise`, `tfall` for a pattern, `ledN` and `chN_enable` for the three colours), so the
 `aiy` package, which is unmaintained and needs `RPi.GPIO`, is not needed. A pattern is set once; the chip does the
 breathing, so the lamp stays smooth however busy the Pi is.
@@ -56,11 +56,12 @@ The button is on GPIO 23, pulled up, pressed to ground (as `aiy.board.Board` has
 once, without waiting for the satellite to say it is listening.
 
 A Voice HAT (the first kit) has no RGB driver and its button LED is a plain LED on GPIO 25. Nothing can tell that pin
-from any other, so it is only driven when you say so: `aiy.enabled: true`.
+from any other, so it is only driven when you say so: `aiy.enabled: "true"` in `devices.yaml`, then
+`sudo systemctl enable --now thalovant-aiy`. Its button is on GPIO 23 as well.
 
 ## A plain LED (`led`)
 
-`led.gpio` is the BCM pin number; the LED is driven by software PWM through gpiozero (works on every Pi, the 5 included).
+`led.gpio` is the BCM pin number; the LED is driven by software PWM through gpiozero.
 `active_high: false` for an LED wired to the supply. Nothing is driven until `gpio` is set.
 
 ## Permissions

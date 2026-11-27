@@ -3,10 +3,10 @@
 What `thalovant-devices` relies on, and where it differs from the protocol notes
 (`protocols.txt` in the firmware repository and in `ovos-PHAL-plugin-mk1`). Written from the firmware source
 ([OpenVoiceOS/mycroft-mark1-firmware](https://github.com/OpenVoiceOS/mycroft-mark1-firmware), v1.4.2) and checked
-against its port, [ovos-virtual-mark1](https://github.com/OscillateLabsLLC/ovos-virtual-mark1). None of it was
-observed on an Arduino.
+against its port, [ovos-virtual-mark1](https://github.com/OscillateLabsLLC/ovos-virtual-mark1). The daemon has since run
+against a real Mark 1 (stock 1.4.0, then ours), but the points below were not each checked on it.
 
-This is about the **stock** firmware. Ours (1.5, [firmware/mark1](../firmware/mark1/README.md)) adds commands and a
+This is about the **stock** firmware. Ours ([firmware/mark1](../firmware/mark1/README.md)) adds commands and a
 faster line, and the daemon falls back to what follows with anything older.
 
 ## Where the notes are wrong

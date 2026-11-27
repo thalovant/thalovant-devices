@@ -4,9 +4,10 @@ The Pi add-ons of a Thalovant voice satellite, each one a small daemon:
 
 | Device | What it does |
 | --- | --- |
-| **Mycroft Mark 1** faceplate | The eyes, the 32 by 8 mouth, the knob and the button: wake-word and turn animations, the time, notifications, weather, short replies, an alarm's label, the volume on the eyes, lip-sync, and the faceplate's own menu. |
-| **Google AIY Voice Bonnet v2** | The RGB LED in the button (and the button): lit from the wake word to the end of the turn. |
-| **A GPIO LED** | One LED on a pin, lit while the assistant is listening. |
+| **Mycroft Mark 1** faceplate | The eyes, the 32 by 8 mouth, the knob and the button: wake-word and turn animations, the time, notifications, weather, short replies, alarms and timers, the volume on the eyes, lip-sync, and the faceplate's own menu. |
+| **Google AIY Voice Bonnet v2** (AIY Voice Kit v2) | The button and the RGB LED inside it: the turn, alarms, timers, notifications, the volume and failures. |
+| **Google AIY Voice HAT** (the first kit) | The same signals on the button's one-colour LED, once `aiy.enabled: true` says it is there. |
+| **A GPIO LED** | The same signals on one LED on a pin you name. |
 
 The satellite ([thalovant-voice](https://github.com/thalovant/thalovant-voice)) knows nothing of these.
 They meet at its state file and its local control port and nothing else, the same contract as
@@ -14,9 +15,12 @@ They meet at its state file and its local control port and nothing else, the sam
 
 ```
  thalovant-voice  ── voice-state.json ──▶  thalovant-devices ──▶ faceplate / LED
-   (the satellite) ◀── POST /v1/action ──   (one daemon a device)  ◀── knob / button
-                       POST /v1/volume/step
+   (the satellite) ◀── control port ──      (one daemon a device)  ◀── knob / button
 ```
+
+On the control port the daemons press the big button (`/v1/action`, `/v1/listen`, `/v1/stop`, `/v1/alarms/stop`),
+step the volume (`/v1/volume/step`) and report the microphone's mute (`/v1/mic`). The Mark 1 also reads the alarms and
+timers (`GET /v1/alarms`) and asks for the weather without a sound (`/v1/ask`).
 
 It replaces, on a device that runs thalovant-voice instead of OVOS,
 [`ovos-PHAL-plugin-mk1`](https://github.com/OpenVoiceOS/ovos-PHAL-plugin-mk1),
@@ -30,11 +34,11 @@ message bus and so do nothing here. Their settings files are read as the startin
 On a Pi (Raspberry Pi OS Bookworm or later, Python 3.9 or newer):
 
 ```bash
-deploy/install.sh pi@mark1 --tag v0.1.0 --enable mark1        # from a workstation with gh and ssh
+deploy/install.sh pi@mark1 --tag vX.Y.Z --enable mark1        # from a workstation with gh and ssh; vX.Y.Z: the latest release
 deploy/install.sh pi@mark1 --check                              # versions, units, and what is wrong
 ```
 
-or by hand: `sudo apt install ./thalovant-devices_0.1.0_all.deb && sudo systemctl enable --now thalovant-mark1`.
+or by hand: `sudo apt install ./thalovant-devices_X.Y.Z_all.deb && sudo systemctl enable --now thalovant-mark1`.
 The units are installed but never enabled for you: a Pi does not know which add-on it carries.
 `thalovant-mark1`, `thalovant-aiy` and `thalovant-led` are separate, so one failing never darkens another.
 
@@ -49,7 +53,7 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | The satellite is | Eyes | Mouth |
 | --- | --- | --- |
 | starting | spinning | dark |
-| waiting for the wake word | brand blue, now and then a blink or a glance | dark, or the time (`mouth.idle: clock`) |
+| waiting for the wake word | brand blue, now and then a blink or a glance | dark; or the time, a smile, or the time, date and temperature in turn (`mouth.idle`) |
 | hearing you (wake word heard) | cyan | a wavy line |
 | thinking | violet, squinting | a dot going to and fro |
 | speaking | brand blue, open | lips, following the voice's own timeline when the satellite publishes one |
@@ -59,6 +63,7 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | told a request failed | amber while the apology is said | a frown after it |
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](docs/mark1.md#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
+| muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
 
 Besides the states:
 
@@ -68,11 +73,16 @@ Besides the states:
 * **Messages.** A notification arriving scrolls once, when the assistant is free: it waits for a turn to end and
   never interrupts one. A card the hub's skills show is read the same way, except weather, which is drawn
   as an icon and the temperature until the card goes. Short replies ("It's 3:42 PM.", "Done.") scroll after
-  they are spoken (`messages.replies: short | all | off`).
+  they are spoken (`messages.replies: short | all | off`), except where a picture says it already: a ringing alarm,
+  or an alarm or timer just set, snoozed or cancelled.
+* **Alarms and timers.** Countdowns, the coming alarm and the ring are drawn on the mouth:
+  [alarms and timers](docs/mark1.md#alarms-and-timers).
 * **The volume.** Turning the knob steps the satellite's volume; the eyes show it as bars (0 to 11, "it goes to 11"),
   also when the app or a spoken "louder" changes it.
 * **The knob and button.** A press is the satellite's big button: it stops a ringing alarm, cuts a reply, or
-  starts a turn. Holding it for two seconds opens the faceplate's own menu: *reboot*, *shutdown*, *ssh* allow
+  starts a turn. With [our firmware](firmware/mark1/README.md), holding it for three seconds mutes or unmutes the
+  microphone, and for seven seconds opens the faceplate's own menu (the stock firmware opens the menu after two).
+  In the menu, *reboot*, *shutdown*, *ssh* allow
   or block, and *demo* do what they say; *wifi* and *factory reset* run a command **you** name in the settings
   (`menu.wifi_command`, `menu.factory_reset_command`) and otherwise say so and do nothing. *Illum* (brightness) is kept
   across restarts (not when set at night: the faceplate is then showing the dimmed level, and a click there must not
@@ -88,6 +98,7 @@ Tools, for a daemon that is running (they talk to it; nothing else may open the 
 sudo thalovant-devices mark1 text "Dinner is ready"
 sudo thalovant-devices mark1 time 10
 sudo thalovant-devices mark1 demo
+sudo thalovant-devices mark1 mute toggle  # or on, off
 sudo thalovant-devices mark1 status
 sudo thalovant-devices mark1 probe        # with the daemon stopped: asks the faceplate itself what firmware it runs
 ```
@@ -109,10 +120,10 @@ led:
   gpio: 25              # BCM number. The LED is driven only when this is set.
 ```
 
-The lamp is lit from the wake word to the end of the turn: steady while it hears you, a quick pulse while it thinks, a
-slow breath while it speaks, then a short fade. With `extras` (on by default) an alarm blinks it red,
-a hub out of reach flashes it amber now and then, and a waiting notification makes it blink (yellow on the Bonnet).
-[docs/aiy-and-led.md](docs/aiy-and-led.md).
+The lamp is lit from the wake word to the end of the turn: steady while it hears you, a quick pulse while it thinks,
+moving with the voice while it speaks, then a short fade. With `extras` (on by default) it also signals a ringing alarm,
+a running timer, a waiting notification, a failed request, a new volume, a hub out of reach and the start-up. Holding the
+button mutes the microphone. The colours and timings: [docs/aiy-and-led.md](docs/aiy-and-led.md).
 
 ## Coming from the OVOS plugins
 
@@ -134,8 +145,8 @@ What is different, read from the plugins' code:
   started another thread at every wake word (`wakeword_only` does nothing in the AIY plugin). The AIY plugin built its
   colour with `eval` from a settings file. The Mark 1 plugin took a faceplate line to be an event if it merely
   *contained* `mycroft.stop`, which the faceplate's own echo of a notification's text could do.
-* **New, on by default.** `extras`: an alarm blinks the lamp, a hub out of reach flashes it now and then, an unread
-  notification makes it blink (`extras: false` turns all three off). A legacy `button_event` of `mycroft.mic.mute.toggle`
+* **New, on by default.** `extras`: the signals beyond the turn's light listed above (`extras: false` turns them
+  off). A legacy `button_event` of `mycroft.mic.mute.toggle`
   becomes `button: none`; any other unknown event is dropped and the new default (`action`) is used.
 
 ## Network
@@ -148,7 +159,7 @@ the package.
 
 ```bash
 python -m pip install pytest pyserial pyyaml gpiozero ovos-virtual-mark1
-python -m pytest tests -q          # about 20 s
+python -m pytest tests -q          # under a minute
 make deb                           # needs debhelper, dh-python, pybuild-plugin-pyproject
 ```
 
@@ -158,14 +169,26 @@ clock the test moves, and the assertions are about LEDs (what the mouth shows af
 clock redraws without flashing), not about strings. One test runs the whole path over a real pyserial `socket://`
 connection and the control port over HTTP.
 
-## What has not been seen on a device
+## What has been tried on real boards
 
-Everything above is tested against the firmware's port and a stand-in for the satellite, on Debian Bookworm
-(Python 3.11) and on this workstation. No Mark 1, AIY Bonnet or LED was attached. Specifically open:
+On 2026-11-23 to 27, on Debian 13: a Mark 1 (Pi 3 B), an AIY Voice Kit v1 (Pi 4, Voice HAT) and an AIY Voice Kit v2
+(Pi Zero 2 W, Voice Bonnet).
 
-* With the stock firmware, the pacing between faceplate lines is worked out from the baud rate and the echo, not measured
-  on the Arduino. Our firmware answers each command instead.
-* The sound card (`rpi-proto`) and the satellite's speed on a Pi 3 are the owner's to confirm: [docs/mark1.md](docs/mark1.md).
-* The Bonnet's LED is written exactly as `aiy.leds` writes it (the register lines are tested against its formulas), not seen lighting.
-* `mark1.reset_gpio` pulls the Arduino's reset low for 100 ms on the line avrdude uses; unproven on hardware.
-* Firmware: written for v1.4.2. Flashing is still `ovos-PHAL-plugin-mk1`'s / avrdude's job; this does not flash.
+* **Mark 1:** the stock 1.4.0 firmware and ours up to 1.6.0, flashed on the board; the eyes, the mouth, the knob's
+  volume and the knob hold; the faster line under load; recovery after the daemon was killed and after the faceplate
+  was reset; countdowns, alarm and cancel pictures and a ringing timer (sent by the daemon and answered by the
+  faceplate).
+* **AIY v1:** the lamp (read back from its pin), the button and hold-to-mute (the pin pulled low from the Pi).
+* **AIY v2:** the Bonnet's drivers, sound, the LED's colours (by eye), the button, hold-to-mute (the pin pulled low).
+
+Not tried yet:
+
+* How the faces and lamp patterns added since 0.9.0 look: nobody has confirmed them by eye.
+* The failed-request signal (only a spoken request counts), a snoozed alarm and a ringing alarm with a name.
+* `mark1.reset_gpio`, the register driver of Google's own image (`aiy.sysfs`), an LED of your own on `led.gpio`, and
+  a Raspberry Pi 5.
+* The stock firmware's real tolerance for lines sent back to back (`protocol.settle_seconds` is worked out, not
+  measured). Our firmware answers each command instead.
+
+Known limits: a satellite that has lost its list of alarms can make old ones look just set; the lamp ticks for a timer
+only while it is the next thing due.

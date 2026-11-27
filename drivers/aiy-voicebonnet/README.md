@@ -30,8 +30,9 @@ What the bonnet is, and what was done about each part (found out on a real board
 * **DKMS** rebuilds the modules on every kernel update. (The board had moved from 6.18.50 to 6.18.60 between two reboots.)
 
 Verified: the speaker and the microphones (a 1 kHz tone played through the speaker is heard by the microphone, and
-the satellite's `say` plays through it), the LED in red, green and blue (seen by eye), a reboot with nothing done by hand. Not verified: a **person's voice** reaching the wake word (nobody was near the box during the tests), the button on GPIO 23
-(not pressed during the test window), the headphone jack, the I/O microcontroller's other functions.
+the satellite's `say` plays through it), the LED in red, green and blue (seen by eye), a reboot with nothing done by hand,
+a person's voice waking the satellite and the button on GPIO 23. Not verified: the headphone jack, the I/O
+microcontroller's other functions.
 
 Licence: the C files are GPL-2.0 (kernel sources, and Google's driver); they are built into kernel modules, not part of the
 rest of this repository.

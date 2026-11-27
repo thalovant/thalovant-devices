@@ -5,9 +5,9 @@ matrix, the knob with its button) and a sound card on the Pi's header (a WM8731 
 Arduino is on the Pi's UART, `/dev/ttyAMA0`, at 9600 baud; its reset line is the Pi's GPIO 4.
 
 This page gets the Pi ready, points at the satellite's own instructions, and says what is not yet known. The first
-two steps are the community recipe for the latest Raspberry Pi OS
-([domcross/mycroft-mark1-latest-raspbian](https://github.com/domcross/mycroft-mark1-latest-raspbian)), which has the
-mark 1 working on current OS images; none of it was run for this document.
+two steps follow the community recipe
+([domcross/mycroft-mark1-latest-raspbian](https://github.com/domcross/mycroft-mark1-latest-raspbian)), adjusted to what
+a Mark 1 on Raspberry Pi OS Trixie (Debian 13) runs with (2026-11-26).
 
 ## 1. The OS
 
@@ -22,14 +22,14 @@ In `/boot/firmware/config.txt` (`/boot/config.txt` before Bookworm):
 ```
 dtparam=i2c_arm=on
 dtparam=i2s=on
-dtparam=spi=on
 #dtparam=audio=on          # the Pi's own audio off (it would load snd_bcm2835)
-dtoverlay=pi3-disable-bt   # the Bluetooth chip shares the UART the faceplate is on
-dtoverlay=pi3-miniuart-bt
-dtoverlay=rpi-proto        # the Mark 1's sound card
+enable_uart=1
+dtoverlay=miniuart-bt      # the faceplate gets the full UART, Bluetooth the small one
+dtoverlay=proto-codec      # the Mark 1's sound card (older images call it rpi-proto)
+gpu_mem=16                 # a headless Pi 3: leaves more of its 1 GB
 ```
 
-Take `console=serial0,115200` out of `cmdline.txt`, and `sudo systemctl disable --now serial-getty@ttyAMA0.service`, so
+Take `console=serial0,115200` out of `cmdline.txt`, and `sudo systemctl mask --now serial-getty@ttyAMA0.service`, so
 nothing else writes to the faceplate's port. Reboot. Then the codec's mixer (the card is `sndrpiproto`):
 
 ```bash
@@ -46,7 +46,8 @@ sudo alsactl store
 ## 3. The satellite
 
 Install thalovant-voice by its own instructions (the installer, or `pip install "thalovant-voice[portaudio]"` with
-`libportaudio2`; there is no PipeWire on a Lite image, and the satellite plays through ALSA by name). Then:
+`libportaudio2`). A Lite image has no PipeWire and the satellite then plays through ALSA by name; the microphone's
+mute (below) needs PipeWire, which the board this was tried on also uses for echo cancellation. Then:
 
 ```bash
 thalovant-voice microphones      # find the card's microphone
@@ -101,8 +102,8 @@ The mouth then follows the voice. Without it the mouth moves in a generic patter
 ## 4. The faceplate
 
 ```bash
-sudo apt install ./thalovant-devices_0.1.0_all.deb
-sudo thalovant-devices mark1 probe          # asks the Arduino itself: "faceplate answers: firmware 1.4.2"
+sudo apt install ./thalovant-devices_X.Y.Z_all.deb     # the latest release
+sudo thalovant-devices mark1 probe          # asks the Arduino itself: "faceplate answers: firmware .."
 sudo systemctl enable --now thalovant-mark1
 sudo thalovant-devices check
 ```
@@ -141,8 +142,8 @@ seconds. `mouth.timers` and `mouth.alarms` switch the two off.
 
 ## Muting the microphone
 
-`sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's capture nodes (kept across restarts, with the
-satellite's two-note sound). While muted the eyes are solid red (still blinking) and the mouth shows zipped lips; a
+`sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's PipeWire capture nodes (kept across restarts, with
+the satellite's two-note sound). While muted the eyes are solid red (still blinking) and the mouth shows zipped lips; a
 knob press then only stops what rings or talks.
 
 **Holding the knob cannot do this with the stock firmware** (1.4.2 and older): it opens the faceplate's own menu
@@ -173,10 +174,11 @@ flash twice first and compare (`-U flash:r:…`). Stop `thalovant-mark1`, write 
 any of the old image over: the stock firmware uses more than 30 KB, the top of flash is its tail and not a boot loader
 (keeping it left the Arduino silent).
 
-## Not known yet (needs a device)
+## A Pi 3's limits
 
-* That the sound card and the satellite are fast enough on a Pi 3 over remote speech; the Mark II's measurements
-  in the satellite's docs are a Pi 4.
-* The Arduino's real tolerance for back-to-back lines. `protocol.settle_seconds` leaves the time for its echo of the
-  last line plus 20 %; if text or the clock ever arrives garbled, raise it (it is one function).
-* `mark1.reset_gpio: 4` (an Arduino reset pulse) has not been tried.
+* **Heat.** Without cooling a Pi 3 B reached 80 C within seconds of full load and slowed itself down; it is not worth
+  overclocking in the Mark 1's case. Remote speech keeps the load low.
+* **Not tried:** `mark1.reset_gpio: 4` (an Arduino reset pulse from the daemon).
+* **Stock firmware:** how closely lines may follow each other was never measured. `protocol.settle_seconds` leaves the
+  time for the Arduino's echo of the last line plus 20 %; if text or the clock ever arrives garbled, raise it (it is
+  one function).
