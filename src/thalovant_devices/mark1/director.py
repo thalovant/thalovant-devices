@@ -484,7 +484,7 @@ class Director:
         """A request that failed shows while the apology is said, and as a frown after it."""
         if not snap.alive:
             return
-        if self._errors is not None and snap.errors > self._errors and not self.weather.asking(now):
+        if self._errors is not None and snap.errors > self._errors:       # only spoken requests are counted
             self._upset_at, self._frown_until = now, 0.0
         self._errors = snap.errors
         if self._upset_at is None:
@@ -541,6 +541,7 @@ class Director:
         if snap.state != self._prev_state and (snap.state == "hearing" or
                                                (snap.state == "thinking" and self._prev_state != "hearing")):
             self._reply_before_turn = snap.reply_at
+            self._upset_at, self._frown_until = None, 0.0           # the last request's failure is not this one's
         if snap.state != self._prev_state:
             if self._prev_state == "speaking":
                 self._spoke = True

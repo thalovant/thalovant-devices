@@ -50,7 +50,8 @@ class PwmLamp:
         return cls(PWMLED(pin, active_high=active_high, initial_value=0), brightness=brightness)
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
-             level: Optional[float] = None, tint: Optional[Rgb] = None) -> None:
+             level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
+             urgent: bool = False) -> None:
         if level is None:
             level = indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
         value = round(indicator.duty(level) * self.scale, 3)
@@ -75,19 +76,23 @@ class RgbLamp:
         self.scale = max(0.0, min(1.0, float(brightness)))
         self.thinking_color = thinking_color
         self.speaking_color = speaking_color
-        self._mode: Optional[Tuple[str, bool, Rgb]] = None
+        self._mode: Optional[tuple] = None
+        self._dim = 1.0                           # the share of full power night leaves a quiet signal
 
     def _scaled(self, rgb: Rgb, factor: float = 1.0) -> Rgb:
-        k = self.scale * factor
+        k = self.scale * factor * self._dim
         return (int(rgb[0] * k), int(rgb[1] * k), int(rgb[2] * k))
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
-             level: Optional[float] = None, tint: Optional[Rgb] = None) -> None:
+             level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
+             urgent: bool = False) -> None:
         # The chip makes its own patterns, so `t`, `fade_from` and `tint` say nothing here, and `level` only for the
-        # volume.
-        key = (mode, pulse, color, round(level, 2) if mode == indicator.VOLUME and level is not None else None)
+        # volume. Night (`dim`) and a timer's last seconds (`urgent`) are patterns of their own.
+        key = (mode, pulse, color, round(level, 2) if mode == indicator.VOLUME and level is not None else None,
+               round(dim, 3), urgent)
         if key == self._mode:
             return
+        self._dim = indicator.duty(dim)
         if mode in indicator.TURN:
             own = {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color}.get(mode, color)
             if pulse and mode != indicator.LISTEN:
@@ -110,8 +115,9 @@ class RgbLamp:
         elif mode == indicator.VOLUME:
             ok = self.driver.apply(None, self._scaled(indicator.VOLUME_RGB, indicator.duty(level or 0.0)), ktd202x.ON)
         elif mode == indicator.TIMER:
-            ok = self.driver.apply(ktd202x.pattern_command(indicator.TIMER_EVERY * 1000, 0.025),
-                                   self._scaled(indicator.TIMER_RGB, 0.3), ktd202x.PATTERN)
+            period, share, strength = (1.0, 0.12, 0.7) if urgent else (indicator.TIMER_EVERY, 0.025, 0.3)
+            ok = self.driver.apply(ktd202x.pattern_command(period * 1000, share),
+                                   self._scaled(indicator.TIMER_RGB, strength), ktd202x.PATTERN)
         elif mode == indicator.NOTIFY:
             ok = self.driver.apply(ktd202x.blink(indicator.NOTIFY_HALF_PERIOD * 2000),
                                    self._scaled(indicator.NOTIFY_RGB, indicator.duty(indicator.NOTIFY_BRIGHTNESS)), ktd202x.PATTERN)
@@ -169,7 +175,8 @@ class MulticolorLamp:
                 indicator.VOLUME: indicator.VOLUME_RGB, indicator.TIMER: indicator.TIMER_RGB}.get(mode, color)
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
-             level: Optional[float] = None, tint: Optional[Rgb] = None) -> None:
+             level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
+             urgent: bool = False) -> None:
         seen = level if level is not None else indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
         level = int(round(indicator.duty(seen) * self.scale * self.maximum))
         if level <= 0:
@@ -222,6 +229,7 @@ class IndicatorService:
         self._error_until = 0.0
         self._volume_until = 0.0
         self._volume_percent = 0
+        self._rang_at = float("-inf")
         #: Where a crossfade starts from: (brightness, colour), and until when it runs.
         self._blend: Optional[Tuple[float, Rgb]] = None
         self._blend_seconds = 0.0
@@ -275,9 +283,13 @@ class IndicatorService:
         mode = self._signals(snap, mode, now)
         if mode != self.mode:
             self._blend, self._blend_seconds = None, 0.0
-            if mode in indicator.TURN and self.mode in indicator.TURN and self._last is not None:
-                self._blend, self._blend_seconds = self._last, indicator.CROSSFADE_SECONDS     # one colour into the next
-            elif mode == indicator.LISTEN and self.mode not in indicator.TURN and hasattr(self.lamp, "colour_of"):
+            coloured = hasattr(self.lamp, "colour_of")
+            if not (self.cfg.pulse and self.cfg.extras):
+                pass                                                  # a steady lamp changes at once
+            elif mode in indicator.TURN and self.mode in indicator.TURN and self._last is not None:
+                if coloured or mode != indicator.LISTEN:              # hearing is bright at once
+                    self._blend, self._blend_seconds = self._last, indicator.CROSSFADE_SECONDS
+            elif mode == indicator.LISTEN and coloured:
                 self._blend, self._blend_seconds = (1.0, indicator.WAKE_RGB), indicator.WAKE_FLASH_SECONDS
             # Only the end of a turn fades; an alarm or a flash stops where it is.
             self._fade_from = ((self._shown if self._shown is not None else
@@ -291,16 +303,24 @@ class IndicatorService:
         level = self._shown
         if mode == indicator.VOLUME:
             level = indicator.volume_brightness(self._volume_percent)
-        elif mode == indicator.TIMER:
-            level = indicator.timer_brightness(timer_remaining(snap, self._wall()) or 0.0)
+        urgent = False
+        if mode == indicator.TIMER:
+            left = timer_remaining(snap, self._wall()) or 0.0
+            level, urgent = indicator.timer_brightness(left), left <= indicator.TIMER_LAST_SECONDS
         # `level` stays None where the lamp can work out its own pattern; what changes it is worked out here.
         quiet = mode in indicator.QUIET_AT_NIGHT and self._night()
         seen = level if level is not None else indicator.brightness(mode, now - self._since, pulse=self.cfg.pulse,
                                                                    fade_from=self._fade_from)
+        dim = 1.0
         if quiet:
-            dimmed = seen * float(getattr(self.cfg, "night_brightness", 1.0))
-            level = seen = max(dimmed, min(seen, indicator.NIGHT_FLOOR))
+            dim = indicator.night_share(indicator.peak(mode, urgent=urgent),
+                                        float(getattr(self.cfg, "night_brightness", 1.0)))
+            level = seen = seen * dim
         extra: dict = {}
+        if dim < 1.0:
+            extra["dim"] = dim
+        if urgent:
+            extra["urgent"] = True
         colour_of = getattr(self.lamp, "colour_of", None)
         tint = colour_of(mode, color) if colour_of is not None else None
         if self._blend is not None:
@@ -318,7 +338,9 @@ class IndicatorService:
         else:
             self._last = (seen, color)
         self.lamp.show(mode, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from, level=level, **extra)
-        self._moving = mode != indicator.OFF or (self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
+        # A timer's lamp is dark nearly all the time: no need to look at it fifty times a second.
+        self._moving = mode not in (indicator.OFF, indicator.TIMER) or (
+            self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
 
     def _night(self) -> bool:
         start, end = getattr(self.cfg, "night_start", None), getattr(self.cfg, "night_end", None)
@@ -332,19 +354,30 @@ class IndicatorService:
             if self._errors is not None and snap.errors > self._errors:
                 self._error_until = now + indicator.ERROR_SECONDS
             self._errors = snap.errors
+            if snap.alarm_ringing is not None:
+                self._rang_at = now
             volume = 0 if snap.volume_muted else snap.volume_percent
             if volume is not None:
-                if self._volume is not None and volume != self._volume:
+                # A ring may raise the sink to be heard and put it back after: nobody changed the volume.
+                if (self._volume is not None and volume != self._volume
+                        and now - self._rang_at > indicator.VOLUME_SECONDS):
                     self._volume_until, self._volume_percent = now + indicator.VOLUME_SECONDS, volume
                 self._volume = volume
+        if mode == indicator.LISTEN:
+            self._error_until = 0.0                     # a new request: the old one's failure is over
         if not self.cfg.extras or mode in (indicator.ALARM, indicator.MUTED):
             return mode
         if now < self._error_until:
             return indicator.ERROR
         if now < self._volume_until and mode != indicator.LISTEN:
             return indicator.VOLUME
-        if mode in (indicator.OFF, indicator.NOTIFY) and timer_remaining(snap, self._wall()) is not None:
-            return indicator.TIMER
+        if mode in (indicator.OFF, indicator.NOTIFY):
+            left = timer_remaining(snap, self._wall())
+            # A waiting notification keeps the lamp until the timer's last seconds; a turn's fade is let finish.
+            ending = self.mode in indicator.TURN or (
+                self.mode == indicator.OFF and self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
+            if left is not None and (left <= indicator.TIMER_LAST_SECONDS or (mode == indicator.OFF and not ending)):
+                return indicator.TIMER
         return mode
 
     def _voice_level(self, now: float) -> Optional[float]:

@@ -401,6 +401,28 @@ class NewFirmwareTests(unittest.TestCase):
         calm.advance(3.0, calm.snap("listening", errors=7))               # an old count when this program started
         self.assertNotEqual(calm.director._mouth, ("icon", "frown"))
 
+    def test_a_failure_does_not_carry_into_the_next_request(self):
+        for first in ("hearing", "thinking"):
+            b = self.expressive()
+            b.advance(0.5, b.snap("thinking"))
+            b.advance(0.5, b.snap("speaking", errors=1))
+            self.assertEqual(b.director._eyes.color, d.AMBER)
+            b.advance(0.5, b.snap(first if first == "hearing" else "listening", errors=1))
+            if first == "thinking":
+                b.advance(0.5, b.snap("thinking", errors=1))
+            b.advance(0.5, b.snap("thinking", errors=1))
+            self.assertEqual(b.director._eyes.color, d.VIOLET, first)
+            b.advance(0.5, b.snap("speaking", errors=1))
+            b.advance(0.5, b.snap("listening", errors=1))
+            self.assertNotEqual(b.director._mouth, ("icon", "frown"), first)
+
+    def test_a_failure_just_after_the_quiet_weather_question_still_shows(self):
+        b = self.expressive()
+        b.director.weather._asking_until = b.t + 20.0
+        b.advance(0.5, b.snap("thinking"))
+        b.advance(0.5, b.snap("speaking", errors=1))
+        self.assertEqual(b.director._eyes.color, d.AMBER)
+
     def test_a_running_timer_counts_down_on_the_mouth_and_ends_amber(self):
         b = self.expressive(mouth={"idle": "info"})
         due = b.local.timestamp() + 272.4

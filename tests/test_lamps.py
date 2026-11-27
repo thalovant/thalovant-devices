@@ -425,6 +425,79 @@ class SignalTests(unittest.TestCase):
         last = [indicator.timer_brightness(t / 20.0) > 0 for t in range(0, 200)]
         self.assertEqual(sum(1 for a, b in zip([False] + last, last) if b and not a), 11)   # each second, and the end
 
+    def test_a_running_timer_leaves_a_notification_the_lamp_until_its_last_seconds(self):
+        note = {"count": 1, "unread": 1, "items": []}
+        def timer(left):
+            return {"ringing": None, "paused": False, "next": {"kind": "timer", "id": "t", "due": 1000.0 + left, "state": "scheduled"}}
+        service = self.service()
+        self.assertEqual(self.tick(service, 1.0, notifications=note, alarms=timer(5000.0))[0], indicator.NOTIFY)
+        self.assertEqual(self.tick(service, 2.0, notifications=note, alarms=timer(9.0))[0], indicator.TIMER)
+
+    def test_a_turn_fades_out_before_a_running_timer_takes_the_lamp(self):
+        timer = {"ringing": None, "paused": False, "next": {"kind": "timer", "id": "t", "due": 1500.0, "state": "scheduled"}}
+        service = self.service(rgb=False)
+        self.tick(service, 1.0, "speaking", alarms=timer)
+        self.assertEqual(self.tick(service, 2.0, alarms=timer)[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 2.0 + indicator.FADE_SECONDS / 2, alarms=timer)[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 2.0 + indicator.FADE_SECONDS + 0.05, alarms=timer)[0], indicator.TIMER)
+
+    def test_a_new_request_ends_the_last_ones_failure_blink(self):
+        service = self.service()
+        self.tick(service, 1.0, errors=0)
+        self.assertEqual(self.tick(service, 2.0, "speaking", errors=1)[0], indicator.ERROR)
+        self.assertEqual(self.tick(service, 2.1, "hearing", errors=1)[0], indicator.LISTEN)
+        self.assertEqual(self.tick(service, 2.2, "thinking", errors=1)[0], indicator.THINK)
+
+    def test_a_ring_raising_the_sink_is_not_a_volume_change(self):
+        def volume(percent):
+            return {"level": percent, "muted": False, "percent": percent}
+        service = self.service()
+        self.tick(service, 1.0, volume=volume(20))
+        self.tick(service, 2.0, volume=volume(60), alarms=RINGING)
+        quiet = {"ringing": None, "paused": False, "next": None}
+        self.assertEqual(self.tick(service, 2.5, volume=volume(20), alarms=quiet)[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 9.0, volume=volume(30), alarms=quiet)[0], indicator.VOLUME)
+
+    def test_a_steady_lamp_and_a_single_led_change_at_once_to_hearing(self):
+        for kwargs in ({"pulse": False}, {"extras": False}):
+            service = self.service(**kwargs)
+            self.tick(service, 1.0)
+            self.assertEqual(self.tick(service, 2.0, "hearing")[2], (0, 200, 0), kwargs)          # no white flash
+        single = self.service(rgb=False)
+        self.tick(single, 1.0, "speaking")
+        self.assertIsNone(self.tick(single, 2.0, "hearing")[1])                                   # no ramp: full at once
+
+    def test_the_register_driver_dims_at_night_and_ticks_faster_at_a_timers_end(self):
+        written: list = []
+
+        class Driver:
+            def apply(self, pattern, rgb, state):
+                written.append((pattern, rgb))
+                return True
+
+            def off(self):
+                return True
+
+        lamp = lamps.RgbLamp(Driver())
+        lamp.show(indicator.NOTIFY, 0.0, pulse=True, color=(0, 255, 0))
+        lamp.show(indicator.NOTIFY, 0.0, pulse=True, color=(0, 255, 0), dim=0.35)
+        self.assertLess(sum(written[-1][1]), sum(written[-2][1]) / 3)
+        self.assertGreater(sum(written[-1][1]), 0)
+        lamp.show(indicator.TIMER, 0.0, pulse=True, color=(0, 255, 0))
+        lamp.show(indicator.TIMER, 0.0, pulse=True, color=(0, 255, 0), urgent=True)
+        self.assertEqual(written[-1][0], ktd202x.pattern_command(1000, 0.12))
+        self.assertNotEqual(written[-1][0], written[-2][0])
+        self.assertGreater(sum(written[-1][1]), sum(written[-2][1]))
+
+    def test_the_failure_blinks_three_times_on_the_chips_own_pattern(self):
+        self.assertIn("tflash=1;", ktd202x.blink(indicator.ERROR_BLINK * 2000))
+        self.assertEqual(indicator.ERROR_BLINK * 2000, 384)                      # exactly what the chip does
+        self.assertEqual(indicator.ERROR_SECONDS, 3 * 0.384)
+
+    def test_night_brightness_zero_is_dark(self):
+        self.assertEqual(indicator.night_share(indicator.NOTIFY_BRIGHTNESS, 0.0), 0.0)
+        self.assertEqual(indicator.night_share(0.05, 0.35), 1.0)
+
     def test_quiet_signals_are_dimmer_at_night(self):
         note = {"count": 1, "unread": 1, "items": []}
         day = self.service()

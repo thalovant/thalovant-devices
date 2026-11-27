@@ -13,7 +13,8 @@ done on the Thalovant satellite's state file instead, and shared by both devices
     starting the satellite is starting: a slow dim breath
     error    a request just failed: three quick blinks, red on an RGB lamp
     volume   the volume has just changed: as bright as it is loud
-    timer    a timer runs: a short dim blink every five seconds, every second at the end
+    timer    a timer runs: a short dim blink every five seconds, every second at the end (a waiting
+             notification keeps the lamp until those last seconds)
     muted    the microphone is off (the main button was held): a solid light, red on an RGB lamp,
              through everything but a ringing alarm
 
@@ -70,7 +71,8 @@ VOICE_RELEASE_SECONDS = 0.2
 VOICE_WAIT_SECONDS = 8.0
 STARTING_SECONDS = 3.0
 STARTING_RANGE = (0.05, 0.4)
-ERROR_BLINK = 0.11
+#: Half of the shortest blink the Bonnet's own pattern generator makes (384 ms), so both kinds of lamp blink thrice.
+ERROR_BLINK = 0.192
 ERROR_SECONDS = 6 * ERROR_BLINK
 #: How long a change of volume is shown, and how bright: from VOLUME_FLOOR (the quietest that is not silence, still
 #: plainly lit after the gamma curve) to full; a muted speaker is a faint VOLUME_SILENT.
@@ -80,6 +82,8 @@ VOLUME_SILENT = 0.15
 TIMER_EVERY = 5.0
 TIMER_BLINK = 0.12
 TIMER_LAST_SECONDS = 10.0
+TIMER_BRIGHTNESS = 0.45
+TIMER_LAST_BRIGHTNESS = 0.8
 #: How long one colour and brightness of a turn takes to become the next, and a wake word's white flash to settle.
 CROSSFADE_SECONDS = 0.18
 WAKE_FLASH_SECONDS = 0.25
@@ -155,8 +159,25 @@ def volume_brightness(percent: float) -> float:
 def timer_brightness(remaining: float) -> float:
     """A short blink every five seconds, every second in the last ten: counted from the time left, so that the
     blinks of two lamps agree and the last one falls on the end."""
-    every, high = (1.0, 0.8) if remaining <= TIMER_LAST_SECONDS else (TIMER_EVERY, 0.45)
+    every, high = ((1.0, TIMER_LAST_BRIGHTNESS) if remaining <= TIMER_LAST_SECONDS
+                   else (TIMER_EVERY, TIMER_BRIGHTNESS))
     return high if (every - remaining % every) % every < TIMER_BLINK else 0.0
+
+
+def night_share(peak: float, night: float) -> float:
+    """How much of its brightness a quiet signal keeps at night: `night` of it, but its brightest not under
+    NIGHT_FLOOR (and never more than by day). A `night` of 0 means dark."""
+    if night <= 0.0:
+        return 0.0
+    if peak <= 0.0:
+        return 1.0
+    return min(1.0, max(night, NIGHT_FLOOR / peak))
+
+
+def peak(mode: str, *, urgent: bool = False) -> float:
+    """The brightest a quiet signal gets by day."""
+    return {STARTING: STARTING_RANGE[1], OFFLINE: OFFLINE_BRIGHTNESS, NOTIFY: NOTIFY_BRIGHTNESS,
+            TIMER: TIMER_LAST_BRIGHTNESS if urgent else TIMER_BRIGHTNESS}.get(mode, 1.0)
 
 
 def duty(level: float) -> float:
