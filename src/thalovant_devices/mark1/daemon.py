@@ -108,6 +108,7 @@ class Mark1Service:
         self.mute = mute if mute is not None else MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-mark1",
                                                           tell=self.actions.mic)
         self.director.weather._ask = self.actions.ask_quietly
+        self.director.schedule.fetch = self.actions.alarms
         self._socket_path = socket_path
         self._server: Optional[socketserver.BaseServer] = None
         self._last_reset = -RESET_EVERY

@@ -115,7 +115,7 @@ class RgbLamp:
         elif mode == indicator.VOLUME:
             ok = self.driver.apply(None, self._scaled(indicator.VOLUME_RGB, indicator.duty(level or 0.0)), ktd202x.ON)
         elif mode == indicator.TIMER:
-            period, share, strength = (1.0, 0.12, 0.7) if urgent else (indicator.TIMER_EVERY, 0.025, 0.3)
+            period, share, strength = (1.0, 0.12, 0.9) if urgent else (indicator.TIMER_EVERY, 0.025, 0.3)
             ok = self.driver.apply(ktd202x.pattern_command(period * 1000, share),
                                    self._scaled(indicator.TIMER_RGB, strength), ktd202x.PATTERN)
         elif mode == indicator.NOTIFY:

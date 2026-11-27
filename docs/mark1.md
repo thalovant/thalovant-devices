@@ -119,6 +119,26 @@ for the satellite: it keeps it in its history and the hub counts it (about 32 a 
 does not show it. A temperature older than three hours is not shown. At night the mouth stays dark unless
 `night.clock` is on.
 
+## Alarms and timers
+
+* **A timer in its last ten minutes** (`mouth.timer_focus_minutes`) keeps the mouth: the time left, a bar along the
+  bottom that shortens as it runs (when the satellite says how long the timer was), and a dot down the right edge for
+  each other timer. It shows without the hub. A weather card gets ten seconds first and a message scrolls first,
+  except in the timer's last minute, which nothing interrupts. While the microphone is muted the zipped lips give way
+  to it in that last minute and whenever there is nothing to read.
+* **A longer timer** takes turns with the idle face (and with the offline mark), every twenty seconds or so; from a
+  hundred minutes on it reads in hours (`1h45`). At night it is glimpsed for five seconds in every thirty.
+* **An alarm due within eighteen hours** (`mouth.alarm_ahead_hours`) takes a turn too, a bell and its time, and puts a
+  dot in the corner of the clock. At night, on a dark face, one LED in the bottom corner says an alarm is set.
+* **Setting, snoozing or cancelling** is confirmed with a picture once the conversation is over, in place of the
+  scrolled reply: the alarm's time (two z's when snoozed; the weekday first when it is more than a day away), the new
+  timer, or a bell or hourglass with a cross.
+* **Ringing** is bells across the mouth, then the time (a timer: bells and `0:00`), with the alarm's name read between
+  when it has one; the eyes pulse amber, bright even at night. A reminder is its words.
+
+The daemon asks the satellite's control port for the list (`GET /v1/alarms`) around each conversation and every twenty
+seconds. `mouth.timers` and `mouth.alarms` switch the two off.
+
 ## Muting the microphone
 
 `sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's capture nodes (kept across restarts, with the
