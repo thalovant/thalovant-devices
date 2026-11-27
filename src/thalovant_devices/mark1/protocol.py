@@ -36,6 +36,12 @@ TEXT_CHUNK = 46
 FIRMWARE_VERSION = "1.4.2"
 
 BAUD = 9600
+#: Our firmware's faster line, and the first version that has it (with `eyes.flash`, `eyes.pulse` and
+#: `mouth.level`). Not higher: drawing the eyes stops the Arduino's interrupts for about 0.72 ms, and a character
+#: is lost when a fourth begins before it has read the first of three: after about 1.05 ms at 19200, but already
+#: after 0.53 ms at 38400. See firmware/mark1.
+FAST_BAUD = 19200
+FAST_FIRMWARE = (1, 5, 0)
 #: Time on the wire for one byte at 9600 baud (start bit, eight data bits, stop bit).
 BYTE_SECONDS = 10.0 / BAUD
 
@@ -171,6 +177,29 @@ def eyes_level(level: int) -> str:
     return "eyes.level=%d" % max(1, min(30, int(level)))
 
 
+def has_fast_link(version: Optional[str]) -> bool:
+    """Is this a firmware with the faster line and the effects (`1.5.0` or later)?"""
+    try:
+        return tuple(int(part) for part in str(version).split(".")) >= FAST_FIRMWARE
+    except ValueError:
+        return False
+
+
+def eyes_flash(rgb: Tuple[int, int, int], milliseconds: int) -> str:
+    """The colour and dark, `milliseconds` each, run by the faceplate (firmware 1.5)."""
+    return "eyes.flash=%d,%d" % (pack_colour(*rgb), max(100, min(10000, int(milliseconds))))
+
+
+def eyes_pulse(rgb: Tuple[int, int, int], milliseconds: int) -> str:
+    """The colour fading down and up again every `milliseconds`, run by the faceplate (firmware 1.5)."""
+    return "eyes.pulse=%d,%d" % (pack_colour(*rgb), max(100, min(10000, int(milliseconds))))
+
+
+def mouth_level(level: int) -> str:
+    """The mouth's brightness, 1 to 16 (firmware 1.5; it starts at 16)."""
+    return "mouth.level=%d" % max(1, min(16, int(level)))
+
+
 def eyes_volume(level: int) -> str:
     """The volume on the eyes: 0 to 11, which is how far "it goes to 11" goes."""
     return "eyes.volume=%d" % max(0, min(11, int(level)))
@@ -272,6 +301,7 @@ def settle_seconds(line: str) -> float:
 _BANNER = re.compile(r"Mycroft (?:Mark 1|Hardware) v(\d+\.\d+\.\d+)\s*-\s*Connected\s*$")
 _VERSION = re.compile(r"^Mycroft (?:Mark 1|Hardware) v(\d+\.\d+\.\d+)$")
 _NUMBER = re.compile(r"^\d{1,3}$")
+_ACK = re.compile(r"^ok (\d{1,3})$")
 
 BUTTON = "button"
 VOLUME_UP = "volume_up"
@@ -283,6 +313,8 @@ MENU = "menu"
 #: The knob held three seconds. Stock firmware (1.4.2 and older) sends no such line: a patched one may.
 MUTE = "mute"
 ECHO = "echo"
+#: Our firmware's answer to a command once it has done it, with how many characters it took.
+ACK = "ack"
 OTHER = "other"
 
 MENU_LINES = {
@@ -327,6 +359,9 @@ class LineParser:
             self._expect_brightness = False
             if _NUMBER.match(line):
                 return Event(BRIGHTNESS, line)
+        ack = _ACK.match(line)
+        if ack:
+            return Event(ACK, ack.group(1))
         if line == "update":
             self._expect_brightness = True
             return Event(OTHER, line)

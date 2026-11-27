@@ -126,13 +126,25 @@ satellite's two-note sound). While muted the eyes are solid red (still blinking)
 knob press then only stops what rings or talks.
 
 **Holding the knob cannot do this with the stock firmware** (1.4.2 and older): it opens the faceplate's own menu
-after two seconds and sends nothing. Firmware **1.4.3** (our change to the 1.4.2 source) sends `mic.mute.toggle` after
-three seconds and opens the menu after seven. The change and how to build it: [firmware/mark1](../firmware/mark1/README.md).
+after two seconds and sends nothing. Ours does it: see below.
 
-Flashing it (done once, on a Pi 3, 2026-11-26): `avrdude` with `linuxgpio` support is needed (Debian's lacks it; 8.1
-builds with `-D HAVE_LINUXGPIO=ON`), programmer = reset GPIO22, SCK 27, MOSI 24, MISO 17, part `atmega328p`. Dump the
+## Our firmware
+
+[firmware/mark1](../firmware/mark1/README.md) holds the faceplate's firmware, 1.5.0; each release carries it as
+`mark1-faceplate-firmware.hex`. Beside the knob hold, the daemon
+uses it when it finds it (`thalovant-devices mark1 status` shows `firmware` and `fast_link`):
+
+* **The faster line** (`mark1.fast_link`, on): 19200 baud with an answer for every command, instead of 9600 with a
+  pause guessed after each. A command that gets no answer is sent again.
+* **The faceplate runs its own movements:** a waiting notification (`eyes.flash`) and a ringing alarm (`eyes.pulse`).
+* **The mouth dims at night** (`mark1.night.mouth_level`, 3 of 16).
+
+With older firmware the daemon behaves as before.
+
+Flashing (done on a Pi 3, 2026-11-26): `avrdude` with `linuxgpio` support is needed (Debian's lacks it; 8.1 builds
+with `-D HAVE_LINUXGPIO=ON`), programmer = reset GPIO22, SCK 27, MOSI 24, MISO 17, part `atmega328p`. Dump the
 flash twice first and compare (`-U flash:r:…`). Stop `thalovant-mark1`, write the new hex **alone**
-(`-U flash:w:enclosure.hex:i`), release the reset pin (`pinctrl set 22 ip pn`) and ask `system.version`. Do not carry
+(`-U flash:w:firmware.hex:i`), release the reset pin (`pinctrl set 22 ip pn`) and ask `system.version`. Do not carry
 any of the old image over: the stock firmware uses more than 30 KB, the top of flash is its tail and not a boot loader
 (keeping it left the Arduino silent).
 

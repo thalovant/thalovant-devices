@@ -20,8 +20,31 @@ License: GPL-2+
  GNU General Public License, version 2 or any later version, as its SPDX line
  says. The full text is in /usr/share/common-licenses/GPL-2 on Debian.
 
-Files: firmware/mark1/hold-to-mute.patch
-Copyright: the mycroft-mark1-firmware authors; Thalovant
+Files: firmware/mark1/*
+Copyright: 2017 Mycroft AI, Inc.; Thalovant
 License: Apache-2.0
- A change to Apache-2.0 sources. The full text is in
+ The faceplate firmware, from OpenVoiceOS/mycroft-mark1-firmware, with
+ Thalovant's changes. The full text is in firmware/mark1/LICENSE.md and in
  /usr/share/common-licenses/Apache-2.0 on Debian.
+
+Files: firmware/mark1/lib/Adafruit_NeoPixel/*
+Copyright: Phil Burgess and the other authors named in the files, for Adafruit
+ Industries
+License: LGPL-3+
+ GNU Lesser General Public License, version 3 or later. On Debian the text is
+ in /usr/share/common-licenses/LGPL-3.
+
+Files: firmware/mark1/lib/HT1632/*
+Copyright: 2011 Gaurav Manek
+License: Expat
+ See firmware/mark1/lib/HT1632/LICENSE.
+
+Files: firmware/mark1/lib/ClickEncoder/*
+Copyright: 2010-2014 karl@pitrich.com and the authors named in the files
+License: BSD
+ See firmware/mark1/lib/ClickEncoder/LICENSING.txt.
+
+Files: firmware/mark1/lib/TimerOne/*
+Copyright: Jesse Tane and the other authors named in the files
+License: CC-BY-3.0-US
+ Creative Commons Attribution 3.0 United States, as the files say.

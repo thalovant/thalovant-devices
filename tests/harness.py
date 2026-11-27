@@ -74,6 +74,8 @@ class BenchLink:
         self.writes += 1
         self.bench.arduino.handle_line(line)
 
+    fast = False
+
     def drop_pending(self, prefix: str = "") -> int:
         return 0
 

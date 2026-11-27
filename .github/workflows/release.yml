@@ -17,8 +17,19 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install --quiet pytest pyserial pyyaml gpiozero ovos-virtual-mark1
       - run: python -m pytest tests -q
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: firmware/mark1/build.sh "$RUNNER_TEMP/mark1"
+      - run: python3 firmware/mark1/sim/test_firmware.py "$RUNNER_TEMP/mark1"
+      - run: cp "$RUNNER_TEMP/mark1/firmware.hex" "$RUNNER_TEMP/mark1-faceplate-firmware.hex"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mark1-firmware
+          path: ${{ runner.temp }}/mark1-faceplate-firmware.hex
   deb:
-    needs: tests
+    needs: [tests, firmware]
     runs-on: ubuntu-24.04
     container: debian:bookworm
     steps:
@@ -32,6 +43,12 @@ jobs:
           [ "$want" = "$have" ] && [ "$want" = "$py" ] || { echo "tag $want, changelog $have, pyproject $py"; exit 1; }
       - run: dpkg-buildpackage -us -uc -b
       - run: mkdir -p dist && mv ../*.deb dist/
+      - uses: actions/download-artifact@v4
+        with:
+          name: mark1-firmware
+          path: dist
       - uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.deb
+          files: |
+            dist/*.deb
+            dist/mark1-faceplate-firmware.hex

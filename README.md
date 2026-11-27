@@ -91,6 +91,7 @@ sudo thalovant-devices mark1 probe        # with the daemon stopped: asks the fa
 ```
 
 What is on the wire, and what the firmware does that the notes say it does not: [docs/firmware-notes.md](docs/firmware-notes.md).
+Our own faceplate firmware, with a faster line and effects it runs itself: [firmware/mark1](firmware/mark1/README.md).
 
 ## The AIY Voice Bonnet and the GPIO LED
 
@@ -154,7 +155,8 @@ connection and the control port over HTTP.
 Everything above is tested against the firmware's port and a stand-in for the satellite, on Debian Bookworm
 (Python 3.11) and on this workstation. No Mark 1, AIY Bonnet or LED was attached. Specifically open:
 
-* The pacing between faceplate lines is worked out from the baud rate and the firmware's echo, not measured on the Arduino.
+* With the stock firmware, the pacing between faceplate lines is worked out from the baud rate and the echo, not measured
+  on the Arduino. Our firmware answers each command instead.
 * The sound card (`rpi-proto`) and the satellite's speed on a Pi 3 are the owner's to confirm: [docs/mark1.md](docs/mark1.md).
 * The Bonnet's LED is written exactly as `aiy.leds` writes it (the register lines are tested against its formulas), not seen lighting.
 * `mark1.reset_gpio` pulls the Arduino's reset low for 100 ms on the line avrdude uses; unproven on hardware.

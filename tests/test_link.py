@@ -1,9 +1,10 @@
 import queue
 import threading
+import time
 import unittest
 from unittest import mock
 
-from tests.fakes import FakePort, wait_for
+from tests.fakes import Faceplate15, FakePort, wait_for
 from tests.harness import sys  # noqa: F401  (puts src on the path)
 from thalovant_devices.mark1 import link as linkmod
 from thalovant_devices.mark1 import protocol
@@ -232,6 +233,157 @@ class LinkTests(unittest.TestCase):
         started = time.monotonic()
         link.stop()
         self.assertLess(time.monotonic() - started, 3.0)
+
+
+class FastLinkTests(unittest.TestCase):
+    def start(self, face, **kw):
+        events = queue.Queue()
+        self.sleeps = []
+        kw.setdefault("allow_fast", True)
+        kw.setdefault("revert_seconds", 0.3)
+        link = linkmod.FaceplateLink(lambda: face, events, sleep=self.sleeps.append, ack_timeout=0.15,
+                                     probe_seconds=0.15, **kw)
+        link.start()
+        self.addCleanup(link.stop)
+        return link, events
+
+    def fast(self, revert=None, **kw):
+        if revert is not None:
+            kw["revert_seconds"] = revert
+        face = Faceplate15()
+        link, events = self.start(face, **kw)
+        self.assertTrue(wait_for(lambda: link.fast), face.heard)
+        return face, link, events
+
+    def test_new_firmware_is_moved_to_the_fast_line_and_not_waited_for_by_guess(self):
+        face, link, _ = self.fast()
+        self.assertEqual((face.rate, face.baudrate, face.echo), (protocol.FAST_BAUD, protocol.FAST_BAUD, False))
+        del self.sleeps[:]
+        lines = ["eyes.color=%d" % n for n in range(20)]
+        for line in lines:
+            link.send(line)
+        self.assertTrue(wait_for(lambda: face.heard[-1] == lines[-1]))
+        self.assertEqual([l for l in face.heard if l.startswith("eyes.")], lines)
+        self.assertEqual((self.sleeps, link.resends), ([], 0))
+
+    def test_stock_firmware_stays_as_it_was(self):
+        face = Faceplate15(version="1.4.3")
+        link, events = self.start(face)
+        link.send("eyes.color=1")
+        self.assertTrue(wait_for(lambda: "eyes.color=1" in face.heard))
+        time.sleep(0.4)
+        self.assertFalse(link.fast)
+        self.assertEqual([l for l in face.heard if l.startswith(("system.echo", "system.baud"))], [])
+        self.assertTrue(wait_for(lambda: protocol.settle_seconds("eyes.color=1") in self.sleeps), self.sleeps)
+
+    def test_the_fast_line_can_be_refused_by_the_settings(self):
+        face = Faceplate15()
+        link, _ = self.start(face, allow_fast=False)
+        link.send("system.version")
+        self.assertTrue(wait_for(lambda: face.heard == ["system.version"]))
+        time.sleep(0.3)
+        self.assertEqual((link.fast, face.heard), (False, ["system.version"]))
+
+    def test_a_lost_or_cut_command_is_sent_again(self):
+        face, link, _ = self.fast()
+        face.lose.append("eyes.color=5")
+        face.miscount.append("mouth.text=HELLO")
+        link.send("eyes.color=5")
+        link.send("mouth.text=HELLO")
+        link.send("eyes.color=6")
+        self.assertTrue(wait_for(lambda: "eyes.color=6" in face.heard))
+        self.assertEqual([l for l in face.heard if not l.startswith("system.")], ["eyes.color=5", "mouth.text=HELLO", "mouth.text=HELLO", "eyes.color=6"])
+        self.assertEqual((link.resends, link.fallbacks, link.fast), (2, 0, True))
+
+    def test_a_faceplate_that_restarted_is_found_again_and_drawn_again(self):
+        face, link, events = self.fast()
+        drain(events)
+        face.restart()                              # its banner is noise to a port at 38400
+        link.send("eyes.color=7")
+        self.assertTrue(wait_for(lambda: link.fallbacks == 1 and link.fast, 4.0), face.heard)
+        self.assertIn("connect", [kind for kind, _ in drain(events)])
+        link.send("eyes.color=8")
+        self.assertTrue(wait_for(lambda: "eyes.color=8" in face.heard))
+
+    def test_a_deaf_faceplate_is_left_to_give_the_line_up(self):
+        face, link, events = self.fast()
+        drain(events)
+        face.deaf = True
+        link.send("eyes.color=9")
+        self.assertTrue(wait_for(lambda: link.fallbacks == 1, 4.0))
+        face.restart()
+        self.assertTrue(wait_for(lambda: "connect" in [kind for kind, _ in list(events.queue)], 4.0))
+        link.send("system.version")                    # what the owner does when it draws again
+        self.assertTrue(wait_for(lambda: link.fast and face.rate == protocol.FAST_BAUD, 4.0), face.heard)
+
+    def test_a_faceplate_left_on_the_fast_line_is_found_there(self):
+        face = Faceplate15()
+        face.rate, face.echo = protocol.FAST_BAUD, False
+        link, events = self.start(face)
+        self.assertTrue(wait_for(lambda: link.fast), face.heard)
+        self.assertTrue(wait_for(lambda: link.firmware == "1.5.0"))
+        self.assertNotIn("system.echo=0", face.heard)
+
+    def test_a_killed_daemons_faceplate_is_found_despite_the_rubbish_in_its_line(self):
+        face = Faceplate15()
+        face.rate, face.echo = protocol.FAST_BAUD, False
+        link, events = self.start(face)                 # the question at 9600 leaves rubbish in the faceplate's line
+        self.assertTrue(wait_for(lambda: link.fast and link.firmware == "1.5.0"), face.heard)
+        self.assertEqual(link.fallbacks, 0)
+
+    def test_a_restarted_faceplate_is_heard_without_waiting_for_it_to_give_up(self):
+        face, link, events = self.fast(revert=30.0)     # waiting that long would fail the test
+        drain(events)
+        face.restart()
+        link.send("eyes.color=7")
+        self.assertTrue(wait_for(lambda: link.fallbacks == 1 and link.fast, 5.0), face.heard)
+
+    def test_a_command_given_up_on_has_everything_drawn_again(self):
+        face, link, events = self.fast()
+        drain(events)
+        face.lose.extend(["eyes.color=3", "eyes.color=3"])
+        link.send("eyes.color=3")
+        self.assertTrue(wait_for(lambda: "redraw" in [kind for kind, _ in list(events.queue)], 4.0))
+        self.assertEqual((link.fast, link.fallbacks), (True, 0))
+
+    def test_a_late_answer_is_not_taken_for_the_next_commands(self):
+        face, link, _ = self.fast()
+        face.late.append("eyes.color=1")                # answered only when the line is sent again
+        link.send("eyes.color=1")
+        self.assertTrue(wait_for(lambda: link.resends == 1))
+        face.lose.append("eyes.color=2")                # the same length: a stray answer would hide the loss
+        link.send("eyes.color=2")
+        self.assertTrue(wait_for(lambda: "eyes.color=2" in face.heard, 4.0), face.heard)
+        self.assertEqual(link.resends, 2)
+
+    def test_the_fast_line_is_tried_again_by_itself(self):
+        was = linkmod.UPGRADE_RETRY, linkmod.UPGRADE_CHECK
+        linkmod.UPGRADE_RETRY, linkmod.UPGRADE_CHECK = 0.3, 0.3
+        self.addCleanup(lambda: (setattr(linkmod, "UPGRADE_RETRY", was[0]), setattr(linkmod, "UPGRADE_CHECK", was[1])))
+        face = Faceplate15()
+        face.lose.append("system.echo=0")               # busy (its factory test, say) at the first try
+        link, events = self.start(face)
+        self.assertTrue(wait_for(lambda: link.fast, 5.0), face.heard)
+        self.assertIn("redraw", [kind for kind, _ in drain(events)])
+
+    def test_stopping_puts_the_faceplate_back_on_the_usual_line(self):
+        face, link, _ = self.fast()
+        link.stop()
+        self.assertEqual((face.rate, face.echo), (9600, True))
+
+    def test_a_quiet_fast_line_is_spoken_to(self):
+        was, linkmod.FAST_PING = linkmod.FAST_PING, 0.5
+        self.addCleanup(setattr, linkmod, "FAST_PING", was)
+        face, link, _ = self.fast()
+        before = face.heard.count("system.ping")
+        self.assertTrue(wait_for(lambda: face.heard.count("system.ping") > before, 4.0))
+
+    def test_a_mouth_brightness_waiting_is_not_dropped_with_the_pictures(self):
+        link = linkmod.FaceplateLink(FakePort, queue.Queue())
+        for line in ("mouth.level=3", "mouth.text=OLD", "weather.display=1,x=2,AA"):
+            link.send(line)
+        link.drop_pending("mouth.")
+        self.assertEqual([item[1] for item in link._pending], ["mouth.level=3", "weather.display=1,x=2,AA"])
 
 
 if __name__ == "__main__":

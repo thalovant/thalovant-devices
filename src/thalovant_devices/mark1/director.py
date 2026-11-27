@@ -65,6 +65,10 @@ STARTUP_GRACE = 90.0
 #: The wait, after the port opens, for the Arduino's own "Connected" banner before drawing anyway.
 BOOT_WAIT = 2.5
 BOOT_SETTLE = 0.6
+#: The mouth's brightness is said again this often: the faceplate's menu changes it without saying so.
+MOUTH_LEVEL_EVERY = 30.0
+#: The mouth's brightness by day (the faceplate's own at start).
+MOUTH_DAY_LEVEL = 16
 #: Notifications and cards wait this long for the mouth to be free, then are dropped.
 QUEUE_TTL = 90.0
 MAX_QUEUE = 4
@@ -192,6 +196,9 @@ class Director:
         self._ready_at: Optional[float] = None
         self._force_redraw = True
         self.firmware: Optional[str] = None
+        self._effects = False                    # our firmware: the faceplate flashes, pulses and dims the mouth
+        self._mouth_level: Optional[int] = None
+        self._mouth_level_at = 0.0
         # what is on the faceplate now
         self._eyes: Optional[EyesPlan] = None
         self._mouth: Optional[tuple] = None
@@ -252,11 +259,13 @@ class Director:
             self._ready_at = now + BOOT_WAIT
             self._force_redraw = True
         elif kind == "boot":
-            self.firmware = event.value
+            self._set_firmware(event.value)
             self._ready_at = now + BOOT_SETTLE
             self._force_redraw = True
         elif kind == "version":
-            self.firmware = event.value
+            self._set_firmware(event.value)
+        elif kind == "redraw":
+            self._force_redraw = True            # the link lost something, or has only now become good
         elif kind == "disconnect":
             self._ready_at = None
         elif kind == protocol.BUTTON:
@@ -272,7 +281,15 @@ class Director:
         elif kind == protocol.BRIGHTNESS:
             self._brightness_reported(int(event.value), now)
         elif kind == protocol.MENU:
+            self._mouth_level = None             # the menu sets the mouth's brightness its own way
             self._menu(event.value, now)
+
+    def _set_firmware(self, version: str) -> None:
+        self.firmware = version
+        effects = protocol.has_fast_link(version)
+        if effects != self._effects:
+            self._effects = effects
+            self._force_redraw = True            # what moves is now (or no longer) the faceplate's to run
 
     def _knob(self, direction: int, now: float) -> None:
         step = int(self.cfg.volume.step)
@@ -403,11 +420,13 @@ class Director:
         if self._force_redraw:
             self._eyes = None
             self._mouth = None
+            self._mouth_level = None
             self._force_redraw = False
             self.link.send("system.version")
         self._admit_text(snap, now)
         self._apply_eyes(self._eyes_plan(snap, now), now)
         self._apply_mouth(self._mouth_plan(snap, now), now)
+        self._apply_mouth_level(now)
         self._animate(snap, now)
 
     def _ready(self, now: float) -> bool:
@@ -720,8 +739,21 @@ class Director:
         if prev == plan:
             return
         if prev is not None and plan.mode == "pulse" and prev.mode == "pulse" and prev.color == plan.color:
-            return                                  # the pulse animator owns the level while it pulses
+            if not self._effects or prev.level == plan.level:
+                return                              # the pulse animator owns the level while it pulses
         send = self.link.send
+        if self._effects and plan.mode in ("notify", "pulse"):
+            # Our firmware runs the movement itself: one line starts it, and the colour that follows ends it.
+            if prev is None or (prev.mode in ("spin", "volume") and plan.mode != prev.mode):
+                send("eyes.reset")
+            if prev is None or prev.level != plan.level:
+                self._send_level(plan.level, now)
+            self._unlook = None                  # ending a glance now would end the movement with it
+            if prev is None or prev.mode != plan.mode or prev.color != plan.color:
+                send(protocol.eyes_flash(plan.color, int(NOTIFY_HALF_PERIOD * 1000)) if plan.mode == "notify"
+                     else protocol.eyes_pulse(plan.color, int(PULSE_PERIOD * 1000)))
+            self._eyes = plan
+            return
         if prev is None:
             if plan.mode != "spin":
                 send("eyes.reset")            # a faceplate that has just started is spinning its boot animation
@@ -729,7 +761,8 @@ class Director:
             send("eyes.reset")
         # Blinking leaves the colour alternating with dark, so going into it and out of it always says the colour.
         blinking = plan.mode == "notify", prev is not None and prev.mode == "notify"
-        if prev is None or prev.color != plan.color or blinking[0] != blinking[1]:
+        ending = self._effects and prev is not None and prev.mode in ("notify", "pulse")
+        if prev is None or prev.color != plan.color or blinking[0] != blinking[1] or ending:
             send(protocol.eyes_color(plan.color))
         if blinking[0] and not blinking[1]:
             self._notify_since, self._notify_lit = now, True
@@ -746,6 +779,21 @@ class Director:
             elif plan.mode == "open" and before == "narrow":
                 send(protocol.eyes_anim("widen", "b"))
         self._eyes = plan
+
+    def _apply_mouth_level(self, now: float) -> None:
+        if not self._effects:
+            return
+        wanted = int(self.cfg.night.mouth_level) if self._night() else MOUTH_DAY_LEVEL
+        if wanted != self._mouth_level or now - self._mouth_level_at >= MOUTH_LEVEL_EVERY:
+            self._mouth_level, self._mouth_level_at = wanted, now
+            self.link.send(protocol.mouth_level(wanted), key="mouth.level")
+
+    def farewell(self) -> None:
+        """Leave a face that nobody will be driving: a dark mouth, still eyes, the mouth's own brightness."""
+        self.link.send("mouth.reset")
+        self.link.send("eyes.reset")
+        if self._effects:
+            self.link.send(protocol.mouth_level(MOUTH_DAY_LEVEL))
 
     def _send_level(self, level: int, now: float) -> None:
         level = max(1, min(30, int(level)))
@@ -881,7 +929,7 @@ class Director:
         self.link.send(protocol.viseme(shape), key="viseme")
 
     def _animate_pulse(self, snap: Snapshot, now: float) -> None:
-        if not self._eyes or self._eyes.mode != "pulse" or now - self._pulse_at < PULSE_EVERY:
+        if self._effects or not self._eyes or self._eyes.mode != "pulse" or now - self._pulse_at < PULSE_EVERY:
             return
         self._pulse_at = now
         phase = (now % PULSE_PERIOD) / PULSE_PERIOD
@@ -892,8 +940,8 @@ class Director:
         self._eyes = self._eyes._replace(level=max(1, min(30, level)))
 
     def _animate_notify(self, now: float) -> None:
-        """Eyes that blink their colour while a notification waits."""
-        if not self._eyes or self._eyes.mode != "notify":
+        """Eyes that blink their colour while a notification waits (the stock faceplate cannot do it alone)."""
+        if self._effects or not self._eyes or self._eyes.mode != "notify":
             return
         lit = int((now - self._notify_since) / NOTIFY_HALF_PERIOD) % 2 == 0
         if lit == self._notify_lit:
@@ -947,6 +995,7 @@ class Director:
         return {
             "connected": bool(self.link.connected),
             "firmware": self.firmware,
+            "fast_link": bool(getattr(self.link, "fast", False)),
             "eyes": None if self._eyes is None else dict(self._eyes._asdict()),
             "mouth": None if self._mouth is None else [str(x) for x in self._mouth],
             "level": self.user_level,
