@@ -6,10 +6,13 @@
     sudo board.py apply BOARD --user NAME [--dry-run]   set the board up; safe to run again
     sudo board.py calibrate BOARD --user NAME           measure the room and keep what is safe to keep
 
+Exit: 0 done; 1 `check` found differences; 2 it could not be done; 3 reboot, then run it again;
+4 set up, but not calibrated.
+
 A profile (`<board>/board.yaml`) holds what the *hardware* needs: packages, boot settings, audio files, services,
 mixer levels and the satellite's audio settings. It holds no identity, no pairing, no server address and no wake
-word. Values measured on one unit are only a starting point: `apply` writes them where `voice.yaml` has nothing, then
-runs the satellite's room calibration.
+word. `apply` writes the satellite's settings only after the installed satellite has accepted them, and values
+measured on one unit only where nobody has chosen another.
 
 `apply` keeps a copy of every file it changes under /var/lib/thalovant-devices/board-backups/.
 """
@@ -35,6 +38,18 @@ import yaml
 
 HERE = Path(__file__).resolve().parent
 BACKUPS = "/var/lib/thalovant-devices/board-backups"
+#: Set while a change waits for a reboot: holds the id of the boot in which it was made.
+REBOOT_MARK = "/var/lib/thalovant-devices/board-reboot"
+#: The satellite settings this tool wrote, so that a value somebody else chose is never taken for one of them.
+WRITTEN = "/var/lib/thalovant-devices/board-voice.json"
+#: What the satellite's installer writes before anybody has measured anything.
+INSTALLER_VALUES = {("speech", "rms_threshold"): 500, ("wake", "barge_in_threshold"): 0.7,
+                    ("wake", "follow_up_settle_ms"): 1500}
+#: What the packaged /etc/thalovant/devices.yaml sets (packaging/devices.yaml); a file that says only this, or what a
+#: profile says, is nobody's own.
+PACKAGED_DEVICES = {("mark1", "enabled"): "auto", ("mark1", "mouth", "idle"): "blank", ("aiy", "enabled"): "auto"}
+#: The satellite's loader, run on a changed voice.yaml before it replaces the real one.
+TRY_VOICE = "import sys; from thalovant_voice.config import load; load(sys.argv[1])"
 #: The first calibration tool that plays at the satellite's volume and reaches a remote synthesiser. Older ones play
 #: their test sound at full strength, whatever the volume is set to.
 TOOLS_NEEDED = (0, 1, 11)
@@ -117,68 +132,95 @@ def identity(line: str) -> str:
     return line.split("=")[0]
 
 
-def unconditional(lines: List[str]) -> List[Tuple[int, str]]:
-    """The lines every board obeys: before any [filter], and under [all]."""
+def settings_in(line: str) -> List[str]:
+    """One line's settings: `dtparam=a=on,b=off` is two."""
+    if line.startswith("dtparam="):
+        return ["dtparam=" + part for part in line[len("dtparam="):].split(",") if part]
+    return [line]
+
+
+def applying(lines: List[str], filters: Tuple[str, ...] = ()) -> List[Tuple[int, str, str]]:
+    """(line number, setting, section) for what this board obeys: before any [filter], under [all], and under the
+    filters that name this model."""
     section, found = "all", []
     for index, raw in enumerate(lines):
         line = raw.split("#", 1)[0].strip()
         if line.startswith("[") and line.endswith("]"):
             section = line[1:-1].lower()
-        elif line and section == "all":
-            found.append((index, line))
+        elif line and (section == "all" or section in filters):
+            found.extend((index, setting, section) for setting in settings_in(line))
     return found
 
 
-def boot_findings(text: str, wanted: List[str], removed: List[str]) -> List[Finding]:
-    active = unconditional(text.splitlines())
+def boot_findings(text: str, wanted: List[str], removed: List[str], filters: Tuple[str, ...] = ()) -> List[Finding]:
+    active = applying(text.splitlines(), filters)
+
+    def said(entries: List[Tuple[int, str, str]]) -> str:
+        return "has " + ", ".join(sorted({line + ("" if section == "all" else " under [%s]" % section)
+                                          for _, line, section in entries}))
+
     findings = []
     for want in wanted:
-        same = [line for _, line in active if identity(line) == identity(want)]
+        same = [e for e in active if identity(e[1]) == identity(want)]
         if not same:
             findings.append(Finding(MISSING, "config.txt " + want))
-        elif any(line != want for line in same):
-            findings.append(Finding(DIFFERS, "config.txt " + want, "has " + ", ".join(sorted(set(same)))))
+        elif any(line != want for _, line, _ in same):
+            findings.append(Finding(DIFFERS, "config.txt " + want, said(same)))
         else:
             findings.append(Finding(OK, "config.txt " + want))
     for gone in removed:
-        same = [line for _, line in active if identity(line) == identity(gone)]
-        if same:
-            findings.append(Finding(DIFFERS, "config.txt without " + gone, "has " + ", ".join(same)))
-        else:
-            findings.append(Finding(OK, "config.txt without " + gone))
+        same = [e for e in active if identity(e[1]) == identity(gone)]
+        findings.append(Finding(DIFFERS, "config.txt without " + gone, said(same)) if same
+                        else Finding(OK, "config.txt without " + gone))
     return findings
 
 
-def boot_edit(text: str, wanted: List[str], removed: List[str]) -> str:
-    """The new config.txt. Lines in the way are commented out, never deleted; what is missing goes in one marked block
-    at the end. Returns `text` itself when nothing has to change."""
-    if all(f.status == OK for f in boot_findings(text, wanted, removed)):
+def boot_edit(text: str, wanted: List[str], removed: List[str], filters: Tuple[str, ...] = ()) -> str:
+    """The new config.txt. Lines in the way are commented out, never deleted; what is missing goes in one marked block.
+    Returns `text` itself when nothing has to change."""
+    if all(f.status == OK for f in boot_findings(text, wanted, removed, filters)):
         return text
-    lines, inside = [], False
-    for line in text.splitlines():
-        if line.strip() == BEGIN:
-            inside = True
-        elif line.strip() == END:
-            inside = False
-        elif not inside:
-            lines.append(line)
+    lines = text.splitlines()
+    begins = [i for i, line in enumerate(lines) if line.strip() == BEGIN]
+    ends = [i for i, line in enumerate(lines) if line.strip() == END]
+    if len(begins) != len(ends) or len(begins) > 1 or (begins and begins[0] > ends[0]):
+        raise Problem("config.txt: the marked block of an earlier run is damaged; mend its two marker lines by hand")
     wants = {identity(w): w for w in wanted}
     gone = {identity(r) for r in removed}
+    active = applying(lines, filters)
     present = set()
-    for index, line in unconditional(lines):
-        key = identity(line)
-        if key in gone or (key in wants and (line != wants[key] or key in present)):
-            lines[index] = OFF_MARK + lines[index]
-        elif key in wants:
-            present.add(key)
+    out_of_the_way = set()
+    for index in sorted({e[0] for e in active}):
+        here = [setting for i, setting, _ in active if i == index]
+        wrong = [x for x in here if identity(x) in gone
+                 or (identity(x) in wants and (x != wants[identity(x)] or identity(x) in present))]
+        kept = [x for x in here if x not in wrong]
+        present.update(identity(x) for x in kept if identity(x) in wants)
+        if wrong:
+            if lines[index].strip().startswith("dtoverlay="):
+                out_of_the_way.add(index)
+            lines[index] = "\n".join([OFF_MARK + lines[index]] + kept)
+    # A removed overlay's own parameters go with it: left behind, the firmware would give them to the one before.
+    for index in out_of_the_way:
+        for later in range(index + 1, len(lines)):
+            line = lines[later].split("#", 1)[0].strip()
+            if line.startswith(("dtoverlay=", "[")):
+                break
+            if line.startswith("dtparam=") and not any(identity(x) in wants for x in settings_in(line)):
+                lines[later] = OFF_MARK + lines[later]
     missing = [w for w in wanted if identity(w) not in present]
     if missing:
         # `dtoverlay=` ends the previous overlay: a dtparam after it is the board's own again. Overlays go last.
         plain = [w for w in missing if not w.startswith("dtoverlay=")]
         overlays = [w for w in missing if w.startswith("dtoverlay=")]
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += ["", BEGIN, "[all]", "dtoverlay="] + plain + overlays + ["dtoverlay=", END]
+        added = ["[all]", "dtoverlay="] + plain + overlays + ["dtoverlay="]
+        if begins:
+            end = next(i for i, line in enumerate(lines) if line.strip() == END)
+            lines[end:end] = added
+        else:
+            while lines and not lines[-1].strip():
+                lines.pop()
+            lines += ["", BEGIN] + added + [END]
     return "\n".join(lines) + "\n"
 
 
@@ -241,52 +283,82 @@ def dotted(version: Tuple[int, ...]) -> str:
     return ".".join(str(part) for part in version)
 
 
-def unattended(report: Dict[str, Any], voice: Dict[str, Any]) -> Tuple[Dict[Tuple[str, ...], Any], List[str]]:
+def named(path: Tuple[str, ...]) -> str:
+    return ".".join(path)
+
+
+def ours(path: Tuple[str, ...], voice: Dict[str, Any], starting: Dict[Tuple[str, ...], Any],
+         written: Dict[str, Any]) -> bool:
+    """Whether a measured setting may be changed: nothing is there, or what is there is what this tool last wrote, or
+    (before it has written any) the installer's value or the profile's starting one."""
+    found, present = dig(voice, path)
+    if not found:
+        return True
+    if named(path) in written:
+        return present == written[named(path)]
+    return present in (INSTALLER_VALUES.get(path), starting.get(path))
+
+
+def unattended(report: Dict[str, Any], voice: Dict[str, Any], starting: Dict[Tuple[str, ...], Any],
+               written: Dict[str, Any]) -> Tuple[Dict[Tuple[str, ...], Any], List[str]]:
     """Which of a room calibration's results may be kept with nobody watching.
 
-    The room pass hears no person, so it cannot know how quiet a voice is: it may make the satellite less sensitive
-    only where what it measured (the floor, the board's own sound) says the present setting would misfire. The
-    settle time is a plain measurement and is taken as it is.
+    The room pass hears no person, so it cannot know how quiet a voice is. Every value is worked out from the
+    profile's starting one and this measurement alone, so that one noisy day does not stay: never below the starting
+    value, higher only as far as the room's floor, the board's own sound or the speaker's tail ask, within bounds.
+    A value somebody chose is left alone.
     """
     room = report.get("room") or {}
     settings = report.get("settings") or {}
+    targets: Dict[Tuple[str, ...], Any] = {}
     changes: Dict[Tuple[str, ...], Any] = {}
     notes: List[str] = []
+
+    def base(path: Tuple[str, ...]) -> Any:
+        return starting.get(path, INSTALLER_VALUES[path])
+
+    settle = ("wake", "follow_up_settle_ms")
     if room.get("delay_ms") is None:
         notes.append("the microphone did not hear the speaker: nothing about the reply's tail was changed")
-    elif "follow_up_settle_ms" in settings:
-        changes[("wake", "follow_up_settle_ms")] = settings["follow_up_settle_ms"]
+    elif isinstance(settings.get("follow_up_settle_ms"), (int, float)):
+        targets[settle] = int(min(5000, max(base(settle), settings["follow_up_settle_ms"])))
+    threshold = ("speech", "rms_threshold")
     floor = room.get("floor")
     if isinstance(floor, (int, float)):
-        present = dig(voice, ("speech", "rms_threshold"))[1]
-        present = present if isinstance(present, (int, float)) else 500
-        needed = int(2 * floor)
-        if needed > present:
-            changes[("speech", "rms_threshold")] = needed
+        if 2 * floor > 4 * base(threshold):
+            notes.append("the room was too loud to judge the speech threshold (floor %d)" % floor)
         else:
-            notes.append("speech threshold %d kept: the room's floor is %d" % (present, floor))
+            targets[threshold] = int(max(base(threshold), 2 * floor))
+    barge = ("wake", "barge_in_threshold")
     scores = [s for s in (room.get("self_wake_peak"), room.get("speech_self_wake_peak")) if isinstance(s, (int, float))]
     if scores:
-        present = dig(voice, ("wake", "barge_in_threshold"))[1]
-        present = present if isinstance(present, (int, float)) else 0.7
-        needed = round(min(0.95, max(scores) + 0.2), 2)
-        if needed > present:
-            changes[("wake", "barge_in_threshold")] = needed
+        targets[barge] = round(min(0.9, max(base(barge), max(scores) + 0.2)), 2)
+    for path, value in targets.items():
+        found, present = dig(voice, path)
+        if found and present == value:
+            continue
+        if ours(path, voice, starting, written):
+            changes[path] = value
         else:
-            notes.append("barge-in threshold %s kept: the board's own sound scored %.2f" % (present, max(scores)))
+            notes.append("%s %s kept, as somebody chose it (this room suggests %s)" % (named(path), present, value))
     return changes, notes
 
 
 class Board:
     def __init__(self, profile: Dict[str, Any], user: User, *, root: str = "/", run: Run = real_run,
                  source: Path = HERE, dry_run: bool = False, say: Callable[[str], None] = print,
-                 stamp: Optional[str] = None) -> None:
+                 stamp: Optional[str] = None, sleep: Callable[[float], None] = time.sleep) -> None:
+        self.sleep = sleep
         self.profile, self.user, self.root, self.run = profile, user, Path(root), run
         self.source, self.dry_run, self.say = source, dry_run, say
         self.stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
         self.vars = {"USER": user.name, "UID": str(user.uid), "HOME": user.home,
                      "SPEECH_DELAY_MS": str(profile.get("speech_delay_ms", 0))}
         self.vars.update({k: str(v) for k, v in (profile.get("vars") or {}).items()})
+        self.reboot_needed = False
+        spec = profile.get("voice") or {}
+        self.starting = dict(leaves(spec.get("starting") or {}))
+        self.needs = version_of(str(spec.get("needs") or ""))
 
     # -- paths and files ----------------------------------------------------------------------
 
@@ -402,10 +474,12 @@ class Board:
         return code == 0 and "install ok installed" in out
 
     def driver_present(self) -> bool:
+        """Built and installed for the kernel that is running, not only for some other one."""
         driver = self.profile.get("drivers")
         if not driver:
             return True
-        code, out = self.run(["dkms", "status", driver["dkms"]], None, 60)
+        _, kernel = self.run(["uname", "-r"], None, 30)
+        code, out = self.run(["dkms", "status", "-m", driver["dkms"], "-k", kernel.strip()], None, 60)
         return code == 0 and "installed" in out
 
     def unit_state(self, unit: str, user: bool) -> str:
@@ -439,10 +513,120 @@ class Board:
             raise Problem("voice.yaml is not a mapping")
         return data
 
+    def venv(self) -> Optional[Path]:
+        """The satellite's Python environment, read from its unit."""
+        unit = self.read(self.where("~/.config/systemd/user/thalovant-voice.service")) or ""
+        match = re.search(r'^ExecStart="?([^"\s]+)/bin/thalovant-voice\b', unit, re.M)
+        return Path(match.group(1).replace("%h", self.user.home)) if match else None
+
+    def package_version(self, module: str) -> Optional[Tuple[int, ...]]:
+        venv = self.venv()
+        if venv is None:
+            return None
+        code, out = self.run([str(venv / "bin" / "python"), "-B", "-c",
+                              "import %s as m; print(m.__version__)" % module], self.user, 60)
+        return version_of(out) if code == 0 else None
+
+    def satellite_too_old(self) -> str:
+        """Why the satellite cannot take this profile's settings, or nothing."""
+        if self.venv() is None:
+            return "the satellite is not installed (or its unit was not understood)"
+        have = self.package_version("thalovant_voice")
+        if self.needs and (have is None or have < self.needs):
+            return "thalovant-voice %s or newer is needed (this board has %s)" % (
+                dotted(self.needs), dotted(have) if have else "an unknown one")
+        return ""
+
+    def remote_tts(self) -> bool:
+        """Whether voice.yaml has the satellite ask another computer for speech."""
+        url = str(dig(self.voice() or {}, ("speech", "tts_url"))[1] or "")
+        host = re.sub(r"^\w+://", "", url).split("/")[0].rsplit(":", 1)[0].strip("[]").lower()
+        return bool(host) and host not in ("127.0.0.1", "localhost", "::1")
+
+    def wanted_here(self, item: Dict[str, Any]) -> bool:
+        if item.get("when") == "remote_tts":
+            return self.remote_tts()
+        if "when" in item:
+            raise Problem("the profile uses an unknown condition %r" % item["when"])
+        return True
+
+    def master_volume(self) -> bool:
+        return dig(self.voice() or {}, ("audio", "master_volume"))[1] is True
+
+    def audio_levels(self) -> Dict[str, float]:
+        """The levels to set. The speaker's is left alone until the satellite is paired, and for good where it *is* the
+        satellite's volume (`audio.master_volume`)."""
+        audio = self.profile.get("audio") or {}
+        levels = {which: audio[which + "_volume"] for which in ("source", "sink") if which + "_volume" in audio}
+        if self.voice() is None or self.master_volume():
+            levels.pop("sink", None)
+        return levels
+
+    # -- a settings file somebody else may own (devices.yaml) -------------------------------------
+
+    def settings_wanted(self, item: Dict[str, Any], have: str) -> Tuple[List[str], bool]:
+        """(what the profile needs that the file does not say, whether the file is nobody's own)."""
+        try:
+            mine = yaml.safe_load(have) or {}
+            assert isinstance(mine, dict)
+        except (yaml.YAMLError, AssertionError):
+            return ["a file that is YAML"], False
+        wanted = dict(leaves(yaml.safe_load(self.wanted_file(item)) or {}))
+        optional = set(item.get("optional") or [])
+        unmet = ["%s: %s" % (named(path), value) for path, value in wanted.items()
+                 if named(path) not in optional and dig(mine, path) != (True, value)]
+        untouched = all(PACKAGED_DEVICES.get(path, object()) == value or wanted.get(path, object()) == value
+                        for path, value in leaves(mine) if value is not None)       # a section left empty says nothing
+        return unmet, untouched
+
+    # -- reboots ------------------------------------------------------------------------------------
+
+    def boot_id(self) -> str:
+        return (self.read(self.root / "proc/sys/kernel/random/boot_id") or "").strip()
+
+    def need_reboot(self) -> None:
+        """Said before the change is made, so that a run that fails half way still remembers."""
+        self.reboot_needed = True
+        if not self.dry_run:
+            mark = self.root / REBOOT_MARK.lstrip("/")
+            mark.parent.mkdir(parents=True, exist_ok=True)
+            mark.write_text(self.boot_id() + "\n")
+
+    def reboot_pending(self) -> bool:
+        mark = self.root / REBOOT_MARK.lstrip("/")
+        made = self.read(mark)
+        if made is None:
+            return False
+        if made.strip() and self.boot_id() and made.strip() != self.boot_id():
+            if not self.dry_run and os.access(mark.parent, os.W_OK):
+                mark.unlink()
+            return False
+        return True
+
+    # -- what this tool wrote into voice.yaml -----------------------------------------------------
+
+    def written(self) -> Dict[str, Any]:
+        try:
+            data = json.loads(self.read(self.root / WRITTEN.lstrip("/")) or "{}")
+        except (ValueError, Problem):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def remember(self, values: Dict[Tuple[str, ...], Any]) -> None:
+        if self.dry_run or not values:
+            return
+        data = self.written()
+        data.update({named(path): value for path, value in values.items()})
+        target = self.root / WRITTEN.lstrip("/")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, sort_keys=True) + "\n")
+
     # -- check ------------------------------------------------------------------------------------
 
     def check(self) -> List[Finding]:
         p, out = self.profile, [self.model_finding()]
+        if self.reboot_pending():
+            out.append(Finding(DIFFERS, "a reboot is waiting", "what was changed at boot is not running yet"))
         for package in (p.get("packages") or []) + (p.get("packages_without_recommends") or []) + (p.get("manual_packages") or []):
             out.append(Finding(OK if self.installed(package) else MISSING, "package " + package))
         if p.get("drivers"):
@@ -453,7 +637,11 @@ class Board:
         boot = p.get("boot") or {}
         config = self.read(self.where("/boot/firmware/config.txt"))
         if config is not None:
-            out += boot_findings(config, boot.get("set") or [], boot.get("remove") or [])
+            filters = tuple(boot.get("filters") or ())
+            out += boot_findings(config, boot.get("set") or [], boot.get("remove") or [], filters)
+            for _, line, _ in applying(config.splitlines(), filters):
+                if line.startswith("include "):
+                    out.append(Finding(DIFFERS, "config.txt " + line, "what that file sets was not looked at"))
         elif boot:
             out.append(Finding(MISSING, "/boot/firmware/config.txt"))
         tokens = (self.read(self.where("/boot/firmware/cmdline.txt")) or "").split()
@@ -462,20 +650,7 @@ class Board:
         for token in boot.get("cmdline_remove") or []:
             out.append(Finding(DIFFERS if token in tokens else OK, "cmdline without " + token))
         for item in p.get("files") or []:
-            path, name = self.where(item["dest"]), self.fill(item["dest"])
-            have = self.read(path)
-            if have is None:
-                out.append(Finding(MISSING, name))
-                continue
-            want = self.wanted_file(item)
-            if have == want:
-                out.append(Finding(OK, name))
-            elif same_but_comments(have, want):
-                out.append(Finding(OK, name, "comments differ"))
-            else:
-                out.append(Finding(DIFFERS, name))
-            if item.get("mode") and not path.stat().st_mode & 0o100 and int(item["mode"], 8) & 0o100:
-                out.append(Finding(DIFFERS, name + " is not executable"))
+            out += self.file_findings(item)
         for item in p.get("directories") or []:
             path = self.where(item["path"])
             if not path.is_dir():
@@ -496,84 +671,120 @@ class Board:
         for control, value in (mixer or {}).get("controls", {}).items():
             have = self.mixer_value(control)
             out.append(Finding(OK if have == value else DIFFERS, "mixer %s = %s" % (control, value), "" if have == value else "has %s" % have))
-        for which in ("source", "sink"):
-            want = (p.get("audio") or {}).get(which + "_volume")
-            if want is None:
-                continue
+        for which, want in self.audio_levels().items():
             have = self.volume(which)
             good = have is not None and abs(have - want) < 0.005
             out.append(Finding(OK if good else DIFFERS, "PipeWire %s volume %.2f" % (which, want), "" if good else "has %s" % have))
         out += self.voice_findings()
         return out
 
+    def file_findings(self, item: Dict[str, Any]) -> List[Finding]:
+        path, name = self.where(item["dest"]), self.fill(item["dest"])
+        have = self.read(path)
+        if not self.wanted_here(item):
+            if have is not None and same_but_comments(have, self.wanted_file(item)):
+                return [Finding(DIFFERS, name, "switches the board's own synthesiser off, and voice.yaml names no other")]
+            return [Finding(OK, name + " not needed", "speech is made on the board")]
+        if have is None:
+            return [Finding(MISSING, name)]
+        if item.get("yaml"):
+            unmet, _ = self.settings_wanted(item, have)
+            return [Finding(DIFFERS, name, "does not say " + "; ".join(unmet)) if unmet else Finding(OK, name)]
+        want = self.wanted_file(item)
+        if have == want:
+            found = [Finding(OK, name)]
+        elif same_but_comments(have, want):
+            found = [Finding(OK, name, "comments differ")]
+        else:
+            found = [Finding(DIFFERS, name)]
+        if int(item.get("mode", "644"), 8) & 0o100 and not path.stat().st_mode & 0o100:
+            found.append(Finding(DIFFERS, name + " is not executable"))
+        return found
+
     def voice_findings(self) -> List[Finding]:
         voice = self.voice()
         if voice is None:
             return [Finding(MISSING, "voice.yaml", "pair the satellite first")]
-        out = []
+        too_old = self.satellite_too_old()
+        out = [Finding(DIFFERS, "the satellite", too_old)] if too_old else []
         for path, want in leaves((self.profile.get("voice") or {}).get("settings") or {}):
             found, have = dig(voice, path)
             good = found and have == want
-            out.append(Finding(OK if good else DIFFERS, "voice.yaml %s = %s" % (".".join(path), want),
+            out.append(Finding(OK if good else DIFFERS, "voice.yaml %s = %s" % (named(path), want),
                                "" if good else "has %s" % (have if found else "nothing")))
-        for path, start in leaves((self.profile.get("voice") or {}).get("starting") or {}):
+        for path, start in self.starting.items():
             found, have = dig(voice, path)
-            out.append(Finding(OK if found else MISSING, "voice.yaml %s (this unit's own)" % ".".join(path),
-                               "%s; started at %s" % (have, start) if found else "starts at %s" % start))
+            out.append(Finding(OK if found else MISSING, "voice.yaml %s" % named(path),
+                               "%s; measured on one unit: %s" % (have, start) if found else "starts at %s" % start))
         return out
 
     # -- apply ------------------------------------------------------------------------------------
 
     def apply(self, *, overclock: bool = False, force: bool = False, calibrate: bool = True,
-              tools_wheel: Optional[str] = None) -> bool:
-        """Set the board up. Returns False when it stopped for a reboot."""
+              tools_wheel: Optional[str] = None) -> int:
+        """Set the board up. Returns the exit code: 0 done, 3 reboot and run again, 4 not calibrated."""
         p = self.profile
         if p.get("check_only"):
             raise Problem("the %s profile only checks: %s" % (p["name"], p["check_only"]))
         model = self.model_finding()
         if model.status != OK and not force:
             raise Problem("%s; %s. --force applies it anyway" % (model.what, model.detail))
-        reboot = self.apply_packages()
-        reboot = self.apply_boot(overclock) or reboot
+        self.apply_packages()
+        self.apply_boot(overclock)
         written = self.apply_files()
-        reboot = reboot or any(dest.startswith(AT_BOOT) for dest in written)
         self.apply_services()
         missing = [x for x in p.get("manual_packages") or [] if not self.installed(x)]
         if missing:
             self.say("Install by hand (a private release): %s, then run this again." % ", ".join(missing))
-        if reboot:
+        if self.reboot_needed or self.reboot_pending():
             self.say("Reboot, then run the same command again: the audio levels and the calibration need the new boot.")
-            return False
-        restarted = self.apply_audio(any("/pipewire" in d or "/wireplumber" in d for d in written))
+            return 3
+        if "/etc/thalovant/devices.yaml" in written:
+            for unit in (p.get("services") or {}).get("enable", []):
+                if unit.startswith("thalovant-") and self.unit_state(unit, False) == "enabled":
+                    self.must(["systemctl", "restart", unit])
+        restarted = self.apply_audio(any(d.startswith(("~/.config/pipewire/", "~/.config/wireplumber/")) for d in written))
         voice = self.apply_voice()
-        if restarted or voice or any("/thalovant" in d for d in written):
+        if any("thalovant-voice-tts.service" in d for d in written):
+            self.restart_user_unit("thalovant-voice-tts.service")
+        if restarted or voice or any(d.startswith(("~/.config/systemd/user/thalovant-voice.service.d/", "~/.local/bin/"))
+                                     for d in written):
             self.restart_satellite()
+        if missing:
+            return 2
         if tools_wheel:
             self.install_tools(tools_wheel)
-        if calibrate:
-            self.calibrate()
-        return True
+        if calibrate and not self.calibrate():
+            return 4
+        return 0
 
-    def apply_packages(self) -> bool:
-        for key, extra in (("packages", []), ("packages_without_recommends", ["--no-install-recommends"])):
-            missing = [x for x in self.profile.get(key) or [] if not self.installed(x)]
-            if missing:
-                self.must(["apt-get", "install", "-y"] + extra + missing, timeout=1800)
+    def apply_packages(self) -> None:
+        apt = ["env", "DEBIAN_FRONTEND=noninteractive", "apt-get"]
+        groups = [(self.profile.get(key) or [], extra) for key, extra in
+                  (("packages", []), ("packages_without_recommends", ["--no-install-recommends"]))]
+        groups = [([x for x in names if not self.installed(x)], extra) for names, extra in groups]
+        if any(names for names, _ in groups):
+            self.must(apt + ["update"], timeout=900)
+        for names, extra in groups:
+            if names:
+                self.must(apt + ["install", "-y"] + extra + names, timeout=1800)
         if self.driver_present():
-            return False
+            return
         script = self.source.parent / self.profile["drivers"]["script"]
         if not script.is_file():
             raise Problem("the driver's installer is not here: %s (run from a checkout of thalovant-devices)" % script)
+        self.need_reboot()
         self.must(["sh", str(script)], timeout=1800)
-        return True
 
-    def apply_boot(self, overclock: bool) -> bool:
+    def apply_boot(self, overclock: bool) -> None:
         boot = self.profile.get("boot") or {}
         if not boot:
-            return False
-        changed = False
+            return
+        filters = tuple(boot.get("filters") or ())
         wanted = list(boot.get("set") or []) + (list(boot.get("overclock") or []) if overclock else [])
-        for name, edit in (("config.txt", lambda t: boot_edit(t, wanted, boot.get("remove") or [])),
+        # Both are worked out before either is written: a file that cannot be changed safely stops both.
+        edits = []
+        for name, edit in (("config.txt", lambda t: boot_edit(t, wanted, boot.get("remove") or [], filters)),
                            ("cmdline.txt", lambda t: cmdline_edit(t, boot.get("cmdline_add") or [],
                                                                   boot.get("cmdline_remove") or []))):
             path = self.where("/boot/firmware/" + name)
@@ -582,14 +793,17 @@ class Board:
                 raise Problem("there is no %s: this profile is for Raspberry Pi OS Bookworm or later" % path)
             new = edit(old)
             if new != old:
-                self.say("  writes " + str(path))
-                if not self.dry_run:
-                    self.write(path, new, 0o755)
-                changed = True
-        return changed
+                edits.append((path, new))
+        for path, new in edits:
+            self.say("  writes " + str(path))
+            self.need_reboot()
+            if not self.dry_run:
+                self.write(path, new, 0o755)
+        if edits and not self.dry_run:
+            os.sync()                                          # the boot partition is FAT: leave nothing in memory
 
     def apply_files(self) -> List[str]:
-        """The destinations that were (or, dry, would be) written."""
+        """The destinations that were (or, dry, would be) written or removed."""
         written = []
         for item in self.profile.get("directories") or []:
             path = self.where(item["path"])
@@ -598,18 +812,36 @@ class Board:
                     path.mkdir(parents=True, exist_ok=True)
                     os.chmod(path, int(item["mode"], 8))
         for item in self.profile.get("files") or []:
-            path, want = self.where(item["dest"]), self.wanted_file(item)
+            path, want, dest = self.where(item["dest"]), self.wanted_file(item), self.fill(item["dest"])
             have = self.read(path)
             mode = int(item.get("mode", "644"), 8)
-            if have is not None and (have == want or same_but_comments(have, want)):
+            if not self.wanted_here(item):
+                if have is not None and same_but_comments(have, want):
+                    self.say("  removes %s (speech is made on the board)" % path)
+                    if not self.dry_run:
+                        self.backup(path)
+                        with self.as_owner(path):
+                            path.unlink()
+                    written.append(dest)
+                continue
+            if have is not None and item.get("yaml"):
+                unmet, untouched = self.settings_wanted(item, have)
+                if not unmet:
+                    continue
+                if not untouched:
+                    self.say("  %s has your own settings and is kept. Add to it: %s" % (path, "; ".join(unmet)))
+                    continue
+            elif have is not None and (have == want or same_but_comments(have, want)):
                 with self.as_owner(path):
                     if mode & 0o100 and not path.stat().st_mode & 0o100 and not self.dry_run:
                         os.chmod(path, mode)
                 continue
             self.say("  writes " + str(path))
+            if dest.startswith(AT_BOOT):
+                self.need_reboot()
             if not self.dry_run:
                 self.write(path, want, mode)
-            written.append(self.fill(item["dest"]))
+            written.append(dest)
         return written
 
     def apply_services(self) -> None:
@@ -646,23 +878,20 @@ class Board:
             self.must(["systemctl", "--user", "restart", "pipewire.service", "wireplumber.service"], self.user)
         if not self.dry_run:
             self.wait_for_audio()
-        for which in ("source", "sink"):
-            want = (self.profile.get("audio") or {}).get(which + "_volume")
-            if want is None:
-                continue
+        for which, want in self.audio_levels().items():
             have = self.volume(which)
             if have is None or abs(have - want) >= 0.005:
                 node = "@DEFAULT_AUDIO_SOURCE@" if which == "source" else "@DEFAULT_AUDIO_SINK@"
                 self.must(["wpctl", "set-volume", node, "%.2f" % want], self.user)
         return files_changed
 
-    def wait_for_audio(self, tries: int = 60, sleep: Callable[[float], None] = time.sleep) -> None:
+    def wait_for_audio(self, tries: int = 60) -> None:
         echo = (self.profile.get("vars") or {}).get("ECHO_SOURCE")
         for _ in range(tries):
             code, out = self.run(["pw-cli", "ls", "Node"], self.user, 30)
-            if code == 0 and (not echo or echo in out):
+            if code == 0 and (not echo or echo in out) and self.volume("source") is not None:
                 return
-            sleep(1.0)
+            self.sleep(1.0)
         raise Problem("PipeWire did not bring up %s: check `journalctl --user -u pipewire`" % (echo or "the sound card"))
 
     def apply_voice(self) -> bool:
@@ -670,12 +899,28 @@ class Board:
         if voice is None:
             self.say("voice.yaml is not there yet: pair the satellite, then run this again.")
             return False
+        too_old = self.satellite_too_old()
+        if too_old:
+            self.say("voice.yaml left as it is: %s. Update the satellite, then run this again." % too_old)
+            return False
         spec = self.profile.get("voice") or {}
         changes = {path: value for path, value in leaves(spec.get("settings") or {}) if dig(voice, path) != (True, value)}
-        changes.update({path: value for path, value in leaves(spec.get("starting") or {}) if not dig(voice, path)[0]})
-        return self.set_voice(changes)
+        written = self.written()
+        starts = {}
+        for path, start in self.starting.items():
+            found, present = dig(voice, path)
+            first = named(path) not in written
+            if not found or (first and present == INSTALLER_VALUES.get(path) and present != start):
+                changes[path] = starts[path] = start
+            elif first and present == start:
+                starts[path] = start
+        done = self.set_voice(changes)
+        if done or not changes:
+            self.remember(starts)
+        return done
 
     def set_voice(self, changes: Dict[Tuple[str, ...], Any]) -> bool:
+        """Write settings into voice.yaml, after the installed satellite's own loader has accepted the new file."""
         voice = self.voice()
         if voice is None:
             return False
@@ -683,37 +928,48 @@ class Board:
         if not changes:
             return False
         for path, value in changes.items():
-            self.say("  voice.yaml %s: %s -> %s" % (".".join(path), dig(voice, path)[1], value))
+            self.say("  voice.yaml %s: %s -> %s" % (named(path), dig(voice, path)[1], value))
             put(voice, path, value)
-        if not self.dry_run:
-            path = self.voice_path()
-            old = self.read(path) or ""
-            head = []
-            for line in old.splitlines(keepends=True):         # the installer reads the comment block at the top
-                if line.strip() and not line.lstrip().startswith("#"):
-                    break
-                head.append(line)
-            with self.as_owner(path):
-                mode = path.stat().st_mode & 0o777
-            self.write(path, "".join(head) + yaml.safe_dump(voice, sort_keys=False, allow_unicode=True), mode)
+        if self.dry_run:
+            return True
+        venv = self.venv()
+        if venv is None:
+            self.say("voice.yaml left as it is: the satellite's environment was not found, so the change cannot be tried.")
+            return False
+        path = self.voice_path()
+        head = []
+        for line in (self.read(path) or "").splitlines(keepends=True):     # the installer reads the comment block at the top
+            if line.strip() and not line.lstrip().startswith("#"):
+                break
+            head.append(line)
+        text = "".join(head) + yaml.safe_dump(voice, sort_keys=False, allow_unicode=True)
+        trial = path.with_name(".thalovant-board-voice.yaml")
+        with self.as_owner(path):
+            mode = path.stat().st_mode & 0o777
+        self.write(trial, text, 0o600)
+        try:
+            code, out = self.run([str(venv / "bin" / "python"), "-B", "-c", TRY_VOICE,
+                                  self.user.home + "/.config/thalovant/" + trial.name], self.user, 60)
+        finally:
+            with self.as_owner(trial):
+                if trial.exists():
+                    trial.unlink()
+        if code != 0:
+            lines = out.strip().splitlines()
+            self.say("voice.yaml left as it is: the installed satellite refuses the change (%s)"
+                     % (lines[-1][-300:] if lines else "no reason given"))
+            return False
+        self.write(path, text, mode)
         return True
 
+    def restart_user_unit(self, unit: str) -> None:
+        if self.unit_state(unit, True) == "enabled":
+            self.must(["systemctl", "--user", "restart", unit], self.user)
+
     def restart_satellite(self) -> None:
-        if self.unit_state("thalovant-voice.service", True) == "enabled":
-            self.must(["systemctl", "--user", "restart", "thalovant-voice.service"], self.user)
+        self.restart_user_unit("thalovant-voice.service")
 
     # -- calibration ------------------------------------------------------------------------------
-
-    def venv(self) -> Optional[Path]:
-        """The satellite's Python environment, read from its unit."""
-        unit = self.read(self.where("~/.config/systemd/user/thalovant-voice.service")) or ""
-        match = re.search(r'^ExecStart="?([^"\s]+)/bin/thalovant-voice\b', unit, re.M)
-        return Path(match.group(1).replace("%h", self.user.home)) if match else None
-
-    def tools_version(self, venv: Path) -> Optional[Tuple[int, ...]]:
-        code, out = self.run([str(venv / "bin" / "python"), "-c",
-                              "import thalovant_voice_tools as t; print(t.__version__)"], self.user, 60)
-        return version_of(out) if code == 0 else None
 
     def install_tools(self, wheel: str) -> None:
         found = version_of(Path(wheel).name)
@@ -727,6 +983,20 @@ class Board:
             return
         self.must([str(venv / "bin" / "python"), "-m", "pip", "install", "--no-deps", "--force-reinstall", wheel], self.user)
 
+    def listening(self, tries: int = 90) -> bool:
+        """Wait for the satellite to say it is listening: measuring while it starts or talks measures that."""
+        status = self.where("~/.local/state/thalovant/voice-state.json")
+        for attempt in range(tries):
+            try:
+                state = json.loads(self.read(status) or "{}").get("state")
+            except (ValueError, AttributeError, Problem):
+                state = None
+            if state == "listening":
+                return True
+            if attempt + 1 < tries:
+                self.sleep(1.0)
+        return False
+
     def calibrate(self) -> bool:
         """The satellite's own room pass, with nobody there; keeps only what `unattended` allows."""
         venv = self.venv()
@@ -737,18 +1007,22 @@ class Board:
         if self.voice() is None:
             self.say("Not calibrated: pair the satellite first.")
             return False
-        version = self.tools_version(venv)
+        version = self.package_version("thalovant_voice_tools")
         if version is None or version < TOOLS_NEEDED:
             self.say("Not calibrated: thalovant-voice-tools %s or newer is needed (this board has %s). Older versions "
                      "play their test sound at full strength." % (dotted(TOOLS_NEEDED),
                                                                   dotted(version) if version else "an unknown one"))
             return False
-        self.say("Calibrating: the board plays a test sound and a sentence, and listens.")
         command = [str(tool), "--config", self.user.home + "/.config/thalovant/voice.yaml",
                    "calibrate", "--json", "--room-only", "--no-prompt"]
         if self.dry_run:
             self.say("  $ " + " ".join(command))
+            return True
+        self.sleep(5.0)                                     # a satellite just restarted has not said so yet
+        if not self.listening():
+            self.say("Not calibrated: the satellite is not listening (`thalovant-voice status` says why).")
             return False
+        self.say("Calibrating: the board plays a test sound and a sentence, and listens.")
         code, out = self.run(command, self.user, 180)
         report = None
         for line in out.splitlines():
@@ -765,11 +1039,15 @@ class Board:
         self.say("  floor %s, delay %s ms, tail %s ms, own sound on the wake model %s" % (
             room.get("floor"), room.get("delay_ms"), room.get("speech_tail_ms", room.get("tail_ms")),
             room.get("speech_self_wake_peak", room.get("self_wake_peak"))))
-        changes, notes = unattended(report, self.voice() or {})
+        changes, notes = unattended(report, self.voice() or {}, self.starting, self.written())
         for note in notes:
             self.say("  " + note)
-        if self.set_voice(changes):
-            self.restart_satellite()
+        if not changes:
+            return True
+        if not self.set_voice(changes):
+            return False
+        self.remember(changes)
+        self.restart_satellite()
         return True
 
 
@@ -811,10 +1089,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         if os.geteuid() != 0 and not args.dry_run:
             raise Problem("%s needs sudo" % args.command)
         if args.command == "calibrate":
-            return 0 if board.calibrate() else 1
-        board.apply(overclock=args.overclock, force=args.force, calibrate=not args.no_calibrate,
-                    tools_wheel=args.tools_wheel)
-        return 0
+            return 0 if board.calibrate() else 4
+        return board.apply(overclock=args.overclock, force=args.force, calibrate=not args.no_calibrate,
+                           tools_wheel=args.tools_wheel)
     except Problem as error:
         print("board.py: %s" % error, file=sys.stderr)
         return 2

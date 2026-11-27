@@ -5,6 +5,7 @@ packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dn
 packages_without_recommends: [libasound2-plugins]
 manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
 boot:
+  filters: [pi4]                 # config.txt sections that name this model
   set: [dtoverlay=googlevoicehat-soundcard]
   remove: [dtparam=audio]
   overclock: [arm_freq=2000, over_voltage=6]  # only with --overclock; needs a heatsink or a fan to be worth it
@@ -15,14 +16,15 @@ files:
   - {src: common/91-thalovant-network.conf, dest: /etc/sysctl.d/91-thalovant-network.conf}
   - {src: common/90-dnsmasq.conf, dest: /etc/NetworkManager/conf.d/90-dnsmasq.conf}
   - {src: common/99-wifi-powersave-off.conf, dest: /etc/NetworkManager/conf.d/99-wifi-powersave-off.conf}
-  - {src: aiy-v1/devices.yaml, dest: /etc/thalovant/devices.yaml}
+  - {src: aiy-v1/devices.yaml, dest: /etc/thalovant/devices.yaml, yaml: true}
   - {src: aiy-v1/40-clock.conf, dest: ~/.config/pipewire/pipewire.conf.d/40-aiy-clock.conf}
   - {src: common/60-echo-cancel-aiy.conf, dest: ~/.config/pipewire/pipewire.conf.d/60-aiy-echo-cancel.conf}
   - {src: common/51-nosuspend.conf, dest: ~/.config/wireplumber/wireplumber.conf.d/51-aiy-nosuspend.conf}
   - {src: common/wait-echo-source, dest: ~/.local/bin/aiy-wait-echo-source, mode: "755"}
   - {src: common/voice-pipewire.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/pipewire.conf}
   - {src: common/speech-sync.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/speech-sync.conf}
-  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf}
+  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf,
+     when: remote_tts}                       # only where voice.yaml names another computer for speech
 vars: {ECHO_SOURCE: aiy_echo_source, WAIT_SCRIPT: aiy-wait-echo-source, WAIT_TRIES: 60, WAIT_SECONDS: 30}
 speech_delay_ms: 120
 directories: [{path: ~/.local/state/thalovant, mode: "700"}]
@@ -35,6 +37,7 @@ audio:
   source_volume: 2.0          # +18 dB: these microphones are quiet. Kept by PipeWire, so a new card loses it.
   sink_volume: 1.0
 voice:
+  needs: "0.12.67"             # the first satellite that knows every setting here
   settings:                   # what this hardware needs, whoever owns it
     audio: {backend: pipewire, input: aiy_echo_source, output: default}
     wake: {barge_in: true, follow_up_ms: 4000}

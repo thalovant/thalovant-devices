@@ -8,6 +8,7 @@ drivers:                                       # the Bonnet's kernel modules and
   dkms: aiy-voicebonnet
   services: [aiy-bonnet-audio.service, aiy-bonnet-leds.service]
 boot:                                          # 512 MB: the display driver and its memory go
+  filters: [pi02]                 # config.txt sections that name this model
   set: [dtparam=audio=off, camera_auto_detect=0, display_auto_detect=0, gpu_mem=16, dtoverlay=disable-bt, "dtoverlay=cma,cma-size=16777216"]
   remove: [dtoverlay=vc4-kms-v3d, max_framebuffers, disable_fw_kms_setup]
   cmdline_add: [fw_devlink=permissive]
@@ -26,7 +27,8 @@ files:
   - {src: common/wait-echo-source, dest: ~/.local/bin/aiy-wait-echo-source, mode: "755"}
   - {src: common/voice-pipewire.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/pipewire.conf}
   - {src: common/speech-sync.conf, dest: ~/.config/systemd/user/thalovant-voice.service.d/speech-sync.conf}
-  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf}
+  - {src: common/remote-speech.conf, dest: ~/.config/systemd/user/thalovant-voice-tts.service.d/remote-speech.conf,
+     when: remote_tts}                       # only where voice.yaml names another computer for speech
 vars: {ECHO_SOURCE: aiy_echo_source, WAIT_SCRIPT: aiy-wait-echo-source, WAIT_TRIES: 120, WAIT_SECONDS: 60}
 speech_delay_ms: 270
 directories: [{path: ~/.local/state/thalovant, mode: "700"}]
@@ -40,6 +42,7 @@ audio:
   source_volume: 1.0          # the Bonnet's own input boost does the work (drivers/aiy-voicebonnet/aiy-bonnet-audio)
   sink_volume: 1.0
 voice:
+  needs: "0.12.67"             # the first satellite that knows every setting here
   settings:                   # what this hardware needs, whoever owns it
     audio: {backend: pipewire, input: aiy_echo_source, output: default}
     wake: {barge_in: true, follow_up_ms: 4000}

@@ -43,7 +43,7 @@ if [ "$COMMAND" = apply ]; then
   esac
 fi
 
-RUN="python3 -B $(printf %q "$REMOTE_DIR/profiles/board.py") $COMMAND $BOARD --user \"\$(id -un)\""
+RUN="python3 -u -B $(printf %q "$REMOTE_DIR/profiles/board.py") $COMMAND $BOARD --user \"\$(id -un)\""
 [ "$COMMAND" = check ] || RUN="sudo $RUN"
 for option in "$@" ${ARGS[@]+"${ARGS[@]}"}; do RUN="$RUN $(printf %q "$option")"; done
 "${SSH[@]}" "$RUN"
