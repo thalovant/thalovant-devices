@@ -152,7 +152,7 @@ class Mark1Service:
             run_loop(self.reader, self.tick, interval=self.interval, stopper=stopper)
         finally:
             # An alarm's label, a clock or a flashing eye must not stay on a face nobody is driving.
-            self.director.farewell()
+            self.director.farewell(going_down=self.director.system.going_down())
             time.sleep(0.3)
             self.link.stop()
             self.actions.close()

@@ -136,6 +136,12 @@ What is different, read from the plugins' code:
   notification makes it blink (`extras: false` turns all three off). A legacy `button_event` of `mycroft.mic.mute.toggle`
   becomes `button: none`; any other unknown event is dropped and the new default (`action`) is used.
 
+## Network
+
+[tools/net-keeper](tools/net-keeper/README.md) keeps a board on a good Wi-Fi connection: a small timer that returns it to
+its preferred network, and reconnects a 5 GHz link that has turned slow. It is installed by hand and is not part of
+the package.
+
 ## Develop
 
 ```bash

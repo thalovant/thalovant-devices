@@ -31,7 +31,7 @@ public:
 	Adafruit_NeoPixel neoPixel;
 	MycroftEyes(uint16_t length, uint8_t pin, neoPixelType type);
 	enum Animation {
-		BLINK, NARROW, LOOK, UNLOOK, WIDEN, VOLUME, SPIN, TIMEDSPIN, REFILL, FLASH, PULSE, NONE
+		BLINK, NARROW, LOOK, UNLOOK, WIDEN, VOLUME, SPIN, TIMEDSPIN, REFILL, FLASH, PULSE, FADE, NONE
 	};
 	Animation currentAnim;
 	void setup();
@@ -54,6 +54,8 @@ public:
 	// FLASH: `colour` and dark, `ms` each. PULSE: `colour` fading down and up again every `ms`. Both until
 	// another command for the eyes (a brightness change keeps them going).
 	void startEffect(Animation effect, uint32_t colour, long ms);
+	// How long a change of colour takes from now on (0, as at start: at once). Only open eyes at rest fade.
+	void setFade(long ms);
 
 private:
 	static MycroftEyes* m_instance;
@@ -64,6 +66,9 @@ private:
 	unsigned long effectStart, lastDraw;
 	bool inEffect() const { return currentAnim == FLASH || currentAnim == PULSE; }
 	void drawEffect();
+	uint16_t fadeTime;
+	uint32_t fadeFrom, fadeShown;
+	void drawFade();
 
 	uint8_t r1, r2;
 	uint8_t delayTime;

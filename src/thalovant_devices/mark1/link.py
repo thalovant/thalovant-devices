@@ -156,11 +156,11 @@ class FaceplateLink:
             self._cv.notify()
 
     def drop_pending(self, prefix: str = "") -> int:
-        """Forget lines not yet sent (all, or those starting with `prefix`; a brightness is not part of a picture
-        and stays)."""
+        """Forget lines not yet sent (all, or those starting with `prefix`; the mouth's brightness and speed are not
+        part of a picture and stay)."""
         with self._cv:
             kept = [item for item in self._pending
-                    if not item[1].startswith(prefix) or item[1].startswith("mouth.level=")] if prefix else []
+                    if not item[1].startswith(prefix) or item[1].startswith(("mouth.level=", "mouth.speed="))] if prefix else []
             dropped = len(self._pending) - len(kept)
             self._pending = kept
             return dropped

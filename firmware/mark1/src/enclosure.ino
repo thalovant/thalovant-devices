@@ -88,6 +88,7 @@ void watchdogOffEarly() {
 //   system.echo=0     answer each command with `ok <characters received>` instead of echoing it, once it is done
 //   system.baud=N     9600 or 19200 from after this command's answer
 //   system.ping       nothing but the answer
+//   system.watch=S    go to sleep after S seconds without a command (0 to 3600)
 // Both revert by themselves when no command has been understood for LINK_TIMEOUT: a Pi program that stopped, or
 // came back at 9600, finds the stock line again.
 // 19200 is the ceiling: drawing the eyes stops interrupts for about 0.72 ms, and a character is lost when a fourth
@@ -109,6 +110,10 @@ static unsigned long	lineLastByte = 0;
 static bool		echoCommands = true;
 static long		linkBaud = STOCK_BAUD;
 static unsigned long	linkLastCommand = 0;
+// system.watch=<seconds>: after that long without a command the face goes to sleep and says `face.asleep`, so that
+// a Pi that stopped, or crashed, is not left with a face that looks awake. 0, as at start: never.
+static unsigned long	watchMillis = 0;
+static bool		asleep = false;
 
 static void timerIsr() {
 	encoder.isr();
@@ -304,6 +309,9 @@ static void handleCommand() {
 			newBaud = wanted;
 			known = true;
 		}
+	} else if (strncmp_P(command.c_str(), PSTR("system.watch="), 13) == 0) {
+		watchMillis = (unsigned long) constrain(atol(command.c_str() + 13), 0L, 3600L) * SEC;
+		known = true;
 	} else {
 		for (BaseProcessor *i : processors) {
 			if ((i == &mouthProcessor || i == &weatherProcessor)
@@ -316,8 +324,10 @@ static void handleCommand() {
 			}
 		}
 	}
-	if (known)
+	if (known) {
 		linkLastCommand = millis();
+		asleep = false;
+	}
 	if (!echoCommands) {
 		Serial.print(F("ok "));
 		Serial.println(received);
@@ -336,6 +346,16 @@ static void checkLink() {
 	}
 }
 
+static void checkWatch() {
+	if (!watchMillis || asleep || menu.isEntered() || millis() - linkLastCommand <= watchMillis)
+		return;
+	asleep = true;
+	eyes.startEffect(MycroftEyes::PULSE, 0x2A2D36, 5000);	// a slow, dim breath
+	mouth.reset();
+	mouth.lips(8, 0);
+	Serial.println(F("face.asleep"));
+}
+
 void loop() {
 	wdt_reset();
 
@@ -343,6 +363,7 @@ void loop() {
 		handleCommand();
 	}
 	checkLink();
+	checkWatch();
 
 	// Everything else goes on while a line arrives: the knob, the animations.
 	handleButton();

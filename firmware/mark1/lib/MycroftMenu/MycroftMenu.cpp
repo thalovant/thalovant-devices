@@ -214,9 +214,7 @@ void MycroftMenu::pressButton() {
 void MycroftMenu::syncBrightness() {
     // Make the menu display a similar brightness as the 
     // eyes
-    float fBright = float(MycroftEyes::instance().getBrightness())
-			/ float(MAX_EYE_BRIGHTNESS);
-
-    int iBrightDisplay = int(fBright*15)+1;
+    // whole numbers: the one use of decimals pulled in the whole of their library
+    int iBrightDisplay = (int) MycroftEyes::instance().getBrightness() * 15 / MAX_EYE_BRIGHTNESS + 1;
     display.setBrightness(iBrightDisplay);
 }

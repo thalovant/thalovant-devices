@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Keep a Thalovant board on a good Wi-Fi connection. Run every few minutes by net-keeper.timer.
+
+Two failures seen on these boards (2026-11-26), each lasting hours with nothing to end it:
+
+* the access point refused a board's preferred network for a minute; it joined another one and stayed there;
+* a 5 GHz connection turned slow (40 ms to the router, spikes over 200 ms) until it was made again (7 ms).
+
+So, only while the assistant is doing nothing, and at most once an hour:
+
+1. if a preferred connection is named (/etc/net-keeper.conf: `preferred=NAME`), is in the air and is not in use,
+   move to it, and back to the old one if the router cannot be reached from it;
+2. else, on 5 GHz only, if the router is slow or loses packets two runs in a row, make the connection again.
+   (On 2.4 GHz reconnecting did not help: a crowded channel is the router's to fix.)
+
+`net-keeper --dry-run` says what it would do and changes nothing.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+CONF = "/etc/net-keeper.conf"
+STATE = "/var/lib/net-keeper/state.json"
+DEVICE = "wlan0"
+#: At most one change in this long.
+QUIET_SECONDS = 3600
+#: "Slow": the average round trip to the router, or the share of pings lost, over `PINGS`.
+SLOW_MS = 30.0
+LOSS_PERCENT = 8.0
+PINGS = 60
+#: A preferred network weaker than this (0 to 100) is not worth moving to.
+SIGNAL_FLOOR = 40
+
+
+def run(*command, timeout=90):
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return 1, str(error)
+    return done.returncode, done.stdout
+
+
+def say(text):
+    print(text, flush=True)
+
+
+def settings():
+    found = {}
+    try:
+        with open(CONF, encoding="utf-8") as handle:
+            for line in handle:
+                line = line.split("#", 1)[0].strip()
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    found[key.strip()] = value.strip()
+    except OSError:
+        pass
+    return found
+
+
+def load():
+    try:
+        with open(STATE, encoding="utf-8") as handle:
+            state = json.load(handle)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(state):
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE + ".new", "w", encoding="utf-8") as handle:
+        json.dump(state, handle)
+    os.replace(STATE + ".new", STATE)
+
+
+def busy():
+    """Is any assistant on this board listening to somebody, speaking, or playing music? Then the link is left alone."""
+    homes = ["/home/" + name for name in os.listdir("/home")] if os.path.isdir("/home") else []
+    paths = [home + "/.local/state/thalovant/voice-state.json" for home in homes]
+    paths.append("/var/lib/thalovant/state/thalovant/voice-state.json")
+    for path in paths:
+        try:
+            if time.time() - os.path.getmtime(path) > 600:
+                continue                                    # an assistant that is not running
+            with open(path, encoding="utf-8") as handle:
+                document = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if document.get("state") not in (None, "listening", "starting", "down"):
+            return "the assistant is " + str(document.get("state"))
+        playing = (document.get("music") or {}).get("now_playing") or {}
+        if playing.get("state") == "playing":
+            return "music is playing"
+        if (document.get("alarms") or {}).get("ringing"):
+            return "an alarm is ringing"
+    return ""
+
+
+def active():
+    code, out = run("nmcli", "-t", "-f", "NAME,DEVICE", "connection", "show", "--active")
+    for line in out.splitlines():
+        name, _, device = line.rpartition(":")
+        if code == 0 and device == DEVICE:
+            return name.replace("\\:", ":")
+    return ""
+
+
+def frequency():
+    """The frequency in use, in MHz (0 when not known)."""
+    code, out = run("nmcli", "-t", "-f", "IN-USE,FREQ", "device", "wifi", "list", "ifname", DEVICE, "--rescan", "no")
+    for line in out.splitlines():
+        if code == 0 and line.startswith("*:"):
+            digits = re.match(r"\d+", line[2:])
+            return int(digits.group()) if digits else 0
+    return 0
+
+
+def in_the_air(connection):
+    """The signal of the connection's network, 0 to 100, or None when it is not seen."""
+    code, ssid = run("nmcli", "-g", "802-11-wireless.ssid", "connection", "show", connection)
+    ssid = ssid.strip()
+    if code or not ssid:
+        return None
+    code, out = run("nmcli", "-t", "-f", "SIGNAL,SSID", "device", "wifi", "list", "ifname", DEVICE, "--rescan", "auto")
+    best = None
+    for line in out.splitlines():
+        signal, _, name = line.partition(":")
+        if code == 0 and name.replace("\\:", ":") == ssid and signal.isdigit():
+            best = max(best or 0, int(signal))
+    return best
+
+
+def router():
+    code, out = run("ip", "-4", "route", "show", "default", "dev", DEVICE)
+    found = re.search(r"via (\S+)", out)
+    return found.group(1) if code == 0 and found else ""
+
+
+def measure(count=PINGS):
+    """(percent lost, average ms) to the router; (100.0, None) when it does not answer at all."""
+    target = router()
+    if not target:
+        return 100.0, None
+    code, out = run("ping", "-n", "-q", "-c", str(count), "-i", "0.2", "-W", "2", target, timeout=count + 20)
+    loss = re.search(r"([\d.]+)% packet loss", out)
+    times = re.search(r"= [\d.]+/([\d.]+)/", out)
+    return float(loss.group(1)) if loss else 100.0, float(times.group(1)) if times else None
+
+
+def connect(name, seconds=45):
+    return run("nmcli", "-w", str(seconds), "connection", "up", name, "ifname", DEVICE, timeout=seconds + 20)[0] == 0
+
+
+def move(new, old):
+    """Up the new connection; back to the old one unless the router answers on it."""
+    if connect(new):
+        time.sleep(8)
+        loss, _ = measure(10)
+        if loss < 50:
+            return True
+        say("the router does not answer on %s" % new)
+    else:
+        say("could not connect to %s" % new)
+    for _ in range(3):
+        if connect(old, 60):
+            say("back on %s" % old)
+            return False
+        time.sleep(10)
+    say("could not get back to %s; NetworkManager will go on trying" % old)
+    return False
+
+
+def main(argv):
+    dry = "--dry-run" in argv
+    state = load()
+    current = active()
+    if not current:
+        say("no Wi-Fi connection: NetworkManager's to restore")
+        return 0
+    why = busy()
+    if why:
+        if dry:
+            say("left alone: " + why)
+        return 0
+    waited = time.time() - float(state.get("changed", 0))
+    may_change = waited >= QUIET_SECONDS
+    preferred = settings().get("preferred", "")
+    if preferred and current != preferred:
+        signal = in_the_air(preferred)
+        if signal is not None and signal >= SIGNAL_FLOOR:
+            if not may_change or dry:
+                if dry:
+                    say("would move to %s (signal %d) from %s%s" % (preferred, signal, current, "" if may_change else ", later"))
+                return 0
+            say("on %s; moving to the preferred %s (signal %d)" % (current, preferred, signal))
+            state["changed"] = time.time()
+            save(state)
+            move(preferred, current)
+            return 0
+        if dry:
+            say("the preferred %s is not in the air" % preferred)
+    band = frequency()
+    loss, average = measure()
+    slow = loss > LOSS_PERCENT or average is None or average > SLOW_MS
+    if dry:
+        say("on %s at %d MHz: %.1f%% lost, %s ms to the router%s" % (current, band, loss, average, " (slow)" if slow else ""))
+        return 0
+    bad = int(state.get("slow", 0)) + 1 if slow else 0
+    if band >= 5000 and bad >= 2 and may_change:
+        say("%s is slow (%.1f%% lost, %s ms to the router, twice in a row): connecting again" % (current, loss, average))
+        state.update(changed=time.time(), slow=0)
+        save(state)
+        move(current, current)
+        return 0
+    state["slow"] = bad
+    save(state)
+    if bad == 2:
+        say("%s is slow (%.1f%% lost, %s ms to the router, %d MHz)" % (current, loss, average, band))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

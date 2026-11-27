@@ -130,7 +130,7 @@ after two seconds and sends nothing. Ours does it: see below.
 
 ## Our firmware
 
-[firmware/mark1](../firmware/mark1/README.md) holds the faceplate's firmware, 1.5.0; each release carries it as
+[firmware/mark1](../firmware/mark1/README.md) holds the faceplate's firmware, 1.6.0; each release carries it as
 `mark1-faceplate-firmware.hex`. Beside the knob hold, the daemon
 uses it when it finds it (`thalovant-devices mark1 status` shows `firmware` and `fast_link`):
 
@@ -138,6 +138,11 @@ uses it when it finds it (`thalovant-devices mark1 status` shows `firmware` and 
   pause guessed after each. A command that gets no answer is sent again.
 * **The faceplate runs its own movements:** a waiting notification (`eyes.flash`) and a ringing alarm (`eyes.pulse`).
 * **The mouth dims at night** (`mark1.night.mouth_level`, 3 of 16).
+* **The eyes brighten with the voice** while the assistant speaks (`mark1.eyes.speech_glow`, by day).
+* With **1.6**: speaking draws lips that glide between shapes and open as far as the voice is loud
+  (`mark1.mouth.lips`); changes of eye colour fade (`mark1.eyes.fade_ms`); messages scroll faster
+  (`mark1.mouth.scroll_ms`); and if this program stops talking to it (it crashed, or the Pi hung), the face goes to
+  sleep after `mark1.sleep_after` seconds; when the Pi is shut down, it falls asleep at once.
 
 With older firmware the daemon behaves as before.
 

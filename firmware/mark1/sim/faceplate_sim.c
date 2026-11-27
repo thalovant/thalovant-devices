@@ -12,6 +12,7 @@
  *   baud               print the rate the chip's serial port is set to
  *   heap BRKVAL START  where the heap's end is kept and where the heap starts (hex, from the build's symbols)
  *   memory             print the least room there has been between the heap and the stack since the last `memory`
+ *   lit                print how many of the 24 eye LEDs were lit at the last drawing
  *   mouth              print the mouth's memory: what the display driver (HT1632: CS PD7, WR PB0, DATA PB1) holds
  * Output: "<ms> < line" for every line the chip prints, and the answers to `eyes`.
  */
@@ -47,7 +48,21 @@ static void uart_out(struct avr_irq_t *irq, uint32_t value, void *param) {
 }
 static void uart_xon(struct avr_irq_t *irq, uint32_t value, void *param) { (void)irq; (void)value; (void)param; xon = 1; }
 static void uart_xoff(struct avr_irq_t *irq, uint32_t value, void *param) { (void)irq; (void)value; (void)param; xon = 0; }
-static void eye_pin(struct avr_irq_t *irq, uint32_t value, void *param) { (void)irq; (void)param; if (value) eye_edges++; }
+/* The eyes' LEDs hear a bit as a pulse: long for a one. Twenty-four bits an LED; a pause ends a drawing. */
+static avr_cycle_count_t eye_rose = 0, eye_fell = 0;
+static int eye_bit = 0, eye_lit = 0, eye_drawing_lit = 0, eye_led_on = 0;
+static void eye_pin(struct avr_irq_t *irq, uint32_t value, void *param) {
+    (void)irq; (void)param;
+    if (value) {
+        if (avr->cycle - eye_fell > 640) { eye_bit = 0; eye_drawing_lit = 0; eye_led_on = 0; }   /* 40 us: a new drawing */
+        if (!eye_rose) eye_edges++;
+        eye_rose = avr->cycle ? avr->cycle : 1;
+    } else if (eye_rose) {
+        if (avr->cycle - eye_rose > 9) eye_led_on = 1;       /* longer than 0.56 us */
+        eye_rose = 0; eye_fell = avr->cycle;
+        if (++eye_bit % 24 == 0) { eye_drawing_lit += eye_led_on; eye_led_on = 0; if (eye_bit == 24 * 24) eye_lit = eye_drawing_lit; }
+    }
+}
 
 /* What a hand holds a pin at: kept through the chip's own writes to the port (its pull-up would win otherwise) and
  * through a restart of the chip (which makes the simulator forget it). */
@@ -173,6 +188,8 @@ int main(int argc, char **argv) {
             heap_end_at = end & 0xFFFF; heap_start = start & 0xFFFF; least_room = 100000;
         } else if (!strcmp(command, "memory")) {
             printf("%.1f = memory: %d\n", now_ms(), least_room); least_room = 100000;
+        } else if (!strcmp(command, "lit")) {
+            printf("%.1f = lit: %d\n", now_ms(), eye_lit);
         } else if (!strcmp(command, "mouth")) {
             printf("%.1f = mouth: ", now_ms());
             for (int i = 0; i < 64; i++) printf("%x", mouth_memory[i]);
