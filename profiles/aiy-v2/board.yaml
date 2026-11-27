@@ -8,7 +8,7 @@ drivers:                                       # the Bonnet's kernel modules and
   dkms: aiy-voicebonnet
   services: [aiy-bonnet-audio.service, aiy-bonnet-leds.service]
 boot:                                          # 512 MB: the display driver and its memory go
-  filters: [pi02]                 # config.txt sections that name this model
+  filters: [pi02, pi0, pi0w]                 # config.txt sections that name this model
   set: [dtparam=audio=off, camera_auto_detect=0, display_auto_detect=0, gpu_mem=16, dtoverlay=disable-bt, "dtoverlay=cma,cma-size=16777216"]
   remove: [dtoverlay=vc4-kms-v3d, max_framebuffers, disable_fw_kms_setup]
   cmdline_add: [fw_devlink=permissive]
@@ -39,6 +39,7 @@ services:
   user_enable: [pipewire.service, pipewire.socket, wireplumber.service]
   user_mask: [pipewire-pulse.service, pipewire-pulse.socket, mpris-proxy.service, filter-chain.service]
 audio:
+  nodes: [alsa_input.platform-soc_sound.stereo-fallback, alsa_output.platform-soc_sound.stereo-fallback]
   source_volume: 1.0          # the Bonnet's own input boost does the work (drivers/aiy-voicebonnet/aiy-bonnet-audio)
   sink_volume: 1.0
 voice:

@@ -5,7 +5,7 @@ packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dn
 packages_without_recommends: [libasound2-plugins]
 manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
 boot:
-  filters: [pi3]                 # config.txt sections that name this model
+  filters: [pi3, "pi3+"]                 # config.txt sections that name this model
   set: [dtparam=i2c_arm=on, dtparam=i2s=on, enable_uart=1, camera_auto_detect=0, display_auto_detect=0, gpu_mem=16,
         dtoverlay=miniuart-bt, dtoverlay=proto-codec]
   remove: [dtparam=audio, dtoverlay=vc4-kms-v3d, max_framebuffers]
@@ -55,6 +55,7 @@ mixer:                        # the WM8731, saved with alsactl
     "Sidetone Playback Volume": "3"
     "Store DC Offset Switch": "on"
 audio:
+  nodes: [alsa_input.platform-soc_sound.stereo-fallback, alsa_output.platform-soc_sound.stereo-fallback]
   source_volume: 1.0
   sink_volume: 1.0
 voice:

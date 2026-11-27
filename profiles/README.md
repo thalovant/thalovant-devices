@@ -39,7 +39,7 @@ It can be run again at any time: it changes what differs and restarts only what 
 | Exit | Meaning |
 | --- | --- |
 | 0 | done |
-| 2 | it could not be done; the message says why |
+| 2 | not (wholly) done, for example the satellite is not paired yet or is too old; the message says why |
 | 3 | reboot the board, then run it again |
 | 4 | set up, but not calibrated; the message says why |
 
@@ -64,7 +64,8 @@ It holds no identity or pairing, no server address, no wake word and no location
 
 **Values measured on one unit** (`voice.starting` in a profile: the speech threshold, the barge-in threshold, the
 settle time after a reply) are written where `voice.yaml` has nothing, or once over the installer's untouched values.
-A value you chose stays.
+A value you chose stays. After pairing again, the new `voice.yaml`'s installer values count as chosen; delete
+`/var/lib/thalovant-devices/board-voice.json` on the board to have them set again.
 
 ## Calibration
 
