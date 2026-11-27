@@ -41,7 +41,6 @@ It can be run again at any time: it changes what differs and restarts only what 
 | 0 | done |
 | 2 | not (wholly) done, for example the satellite is not paired yet or is too old; the message says why |
 | 3 | reboot the board, then run it again |
-| 4 | set up, but not calibrated; the message says why |
 
 * **Kept copies.** Every file it replaces is first copied to `/var/lib/thalovant-devices/board-backups/<time>/` on the
   board. It does not undo.
@@ -69,17 +68,12 @@ A value you chose stays. After pairing again, the new `voice.yaml`'s installer v
 
 ## Calibration
 
-`apply` ends with the satellite's room calibration
-([thalovant-voice-tools](https://github.com/thalovant/thalovant-voice-tools) `calibrate --room-only`), which
-`remote.sh` installs beside the satellite. Once the satellite is listening, the board plays a test sound and a sentence
-at the satellite's volume and listens; nobody needs to be there. Run it alone with
-`remote.sh you@board calibrate <profile>`, or skip it with `--no-calibrate`.
+The satellite does it itself (thalovant-voice **0.12.69 or newer**): on its first start, and when the microphone or
+speaker changes, which setting a board up does, it plays a short test sound and a sentence at its own volume, by day,
+and raises `wake.follow_up_settle_ms` and `wake.barge_in_threshold` where the room asks. It never goes under what
+`voice.yaml` says, so the profile's starting values are the floor. See
+[the satellite's README](https://github.com/thalovant/thalovant-voice#it-sets-itself-up-for-the-room).
 
-* **Version 0.1.11 or newer.** Older versions play at full strength whatever the volume is, so `apply` will not run them.
-* **Only what is safe unattended is kept.** Each value is worked out from the profile's starting value and the latest
-  measurement, so one noisy day does not stay: never below the starting value, and higher only as far as the room's
-  floor, the board's own sound or the speaker's tail ask (a barge-in threshold at most 0.9; a room too loud to judge
-  changes nothing).
-* **Still set by hand:** the microphone's gain, the speaker's delay for the lamp and the lips (`speech_delay_ms`), and
-  the wake word's threshold. The calibration does not measure the first two, and the third needs a person to say the
-  word (`thalovant-voice-tools calibrate`, without `--room-only`).
+**Still set by hand:** the microphone's gain, the speech threshold, the speaker's delay for the lamp and the lips
+(`speech_delay_ms`), and the wake word's threshold. `thalovant-voice calibrate` measures the two thresholds with a
+person speaking.

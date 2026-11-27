@@ -4,15 +4,14 @@
     board.py list
     board.py check BOARD [--user NAME]                  read only: what differs from the profile
     sudo board.py apply BOARD --user NAME [--dry-run]   set the board up; safe to run again
-    sudo board.py calibrate BOARD --user NAME           measure the room and keep what is safe to keep
 
-Exit: 0 done; 1 `check` found differences; 2 not (wholly) done, the message says why; 3 reboot, then run it again;
-4 set up, but not calibrated.
+Exit: 0 done; 1 `check` found differences; 2 not (wholly) done, the message says why; 3 reboot, then run it again.
 
 A profile (`<board>/board.yaml`) holds what the *hardware* needs: packages, boot settings, audio files, services,
 mixer levels and the satellite's audio settings. It holds no identity, no pairing, no server address and no wake
 word. `apply` writes the satellite's settings only after the installed satellite has accepted them, and values
-measured on one unit only where nobody has chosen another.
+measured on one unit only where nobody has chosen another. The satellite then measures its own room by itself
+(thalovant-voice 0.12.69 or newer) and raises those where the room asks.
 
 `apply` keeps a copy of every file it changes under /var/lib/thalovant-devices/board-backups/.
 """
@@ -57,9 +56,8 @@ INSTALLER_VALUES = {("speech", "rms_threshold"): 500, ("wake", "barge_in_thresho
 PACKAGED_DEVICES = {("mark1", "enabled"): "auto", ("mark1", "mouth", "idle"): "blank", ("aiy", "enabled"): "auto"}
 #: The satellite's loader, run on a changed voice.yaml before it replaces the real one.
 TRY_VOICE = "import sys; from thalovant_voice.config import load; load(sys.argv[1])"
-#: The first calibration tool that plays at the satellite's volume and reaches a remote synthesiser. Older ones play
-#: their test sound at full strength, whatever the volume is set to.
-TOOLS_NEEDED = (0, 1, 11)
+#: The first satellite that measures its own room.
+CALIBRATES = (0, 12, 69)
 BEGIN, END = "# >>> thalovant board profile", "# <<< thalovant board profile"
 OFF_MARK = "# thalovant board profile, was: "
 OK, DIFFERS, MISSING = "ok", "differs", "missing"
@@ -284,18 +282,6 @@ def named(path: Tuple[str, ...]) -> str:
     return ".".join(path)
 
 
-def ours(path: Tuple[str, ...], voice: Dict[str, Any], starting: Dict[Tuple[str, ...], Any],
-         written: Dict[str, Any]) -> bool:
-    """Whether a measured setting may be changed: nothing is there, or what is there is what this tool last wrote, or
-    (before it has written any) the installer's value or the profile's starting one."""
-    found, present = dig(voice, path)
-    if not found:
-        return True
-    if named(path) in written:
-        return present == written[named(path)]
-    return present in (INSTALLER_VALUES.get(path), starting.get(path))
-
-
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -311,51 +297,6 @@ def restarts_for(dest: str) -> Optional[str]:
     if dest == "/etc/thalovant/devices.yaml":
         return "devices"
     return None
-
-
-def unattended(report: Dict[str, Any], voice: Dict[str, Any], starting: Dict[Tuple[str, ...], Any],
-               written: Dict[str, Any]) -> Tuple[Dict[Tuple[str, ...], Any], List[str]]:
-    """Which of a room calibration's results may be kept with nobody watching.
-
-    The room pass hears no person, so it cannot know how quiet a voice is. Every value is worked out from the
-    profile's starting one and this measurement alone, so that one noisy day does not stay: never below the starting
-    value, higher only as far as the room's floor, the board's own sound or the speaker's tail ask, within bounds.
-    A value somebody chose is left alone.
-    """
-    room = report.get("room") or {}
-    settings = report.get("settings") or {}
-    targets: Dict[Tuple[str, ...], Any] = {}
-    changes: Dict[Tuple[str, ...], Any] = {}
-    notes: List[str] = []
-
-    def base(path: Tuple[str, ...]) -> Any:
-        return starting.get(path, INSTALLER_VALUES[path])
-
-    settle = ("wake", "follow_up_settle_ms")
-    if room.get("delay_ms") is None:
-        notes.append("the microphone did not hear the speaker: nothing about the reply's tail was changed")
-    elif isinstance(settings.get("follow_up_settle_ms"), (int, float)):
-        targets[settle] = int(min(5000, max(base(settle), settings["follow_up_settle_ms"])))
-    threshold = ("speech", "rms_threshold")
-    floor = room.get("floor")
-    if isinstance(floor, (int, float)):
-        if 2 * floor > 4 * base(threshold):
-            notes.append("the room was too loud to judge the speech threshold (floor %d)" % floor)
-        else:
-            targets[threshold] = int(max(base(threshold), 2 * floor))
-    barge = ("wake", "barge_in_threshold")
-    scores = [s for s in (room.get("self_wake_peak"), room.get("speech_self_wake_peak")) if isinstance(s, (int, float))]
-    if scores:
-        targets[barge] = round(min(0.9, max(base(barge), max(scores) + 0.2)), 2)
-    for path, value in targets.items():
-        found, present = dig(voice, path)
-        if found and present == value:
-            continue
-        if ours(path, voice, starting, written):
-            changes[path] = value
-        else:
-            notes.append("%s %s kept, as somebody chose it (this room suggests %s)" % (named(path), present, value))
-    return changes, notes
 
 
 class Board:
@@ -776,9 +717,8 @@ class Board:
 
     # -- apply ------------------------------------------------------------------------------------
 
-    def apply(self, *, overclock: bool = False, force: bool = False, calibrate: bool = True,
-              tools_wheel: Optional[str] = None) -> int:
-        """Set the board up. Returns the exit code: 0 done, 3 reboot and run again, 4 not calibrated."""
+    def apply(self, *, overclock: bool = False, force: bool = False) -> int:
+        """Set the board up. Returns the exit code: 0 done, 2 not wholly done, 3 reboot and run again."""
         p = self.profile
         if p.get("check_only"):
             raise Problem("the %s profile only checks: %s" % (p["name"], p["check_only"]))
@@ -793,7 +733,7 @@ class Board:
         if missing:
             self.say("Install by hand (a private release): %s, then run this again." % ", ".join(missing))
         if self.reboot_needed or self.reboot_pending():
-            self.say("Reboot, then run the same command again: the audio levels and the calibration need the new boot.")
+            self.say("Reboot, then run the same command again: the audio levels need the new boot.")
             return 3
         if "devices" in self.owed():
             for unit in (p.get("services") or {}).get("enable", []):
@@ -813,14 +753,9 @@ class Board:
         if "satellite" in self.owed():
             self.restart_satellite()
             self.paid("satellite")
-        if tools_wheel:
-            self.install_tools(tools_wheel)
         if missing or voice is None:
-            if calibrate:
-                self.say("Not calibrated: the board is not wholly set up yet.")
             return 2
-        if calibrate and not self.calibrate():
-            return 4
+        self.say_calibration()
         return 0
 
     def apply_packages(self) -> None:
@@ -1054,97 +989,20 @@ class Board:
 
     # -- calibration ------------------------------------------------------------------------------
 
-    def install_tools(self, wheel: str) -> None:
-        found = version_of(Path(wheel).name)
-        if found is None or found < TOOLS_NEEDED:
-            self.say("Not installed: %s is older than %s, which the calibration needs."
-                     % (Path(wheel).name, dotted(TOOLS_NEEDED)))
-            return
-        venv = self.venv()
-        if venv is None:
-            self.say("The satellite's environment was not found: the calibration tool is not installed.")
-            return
-        self.must([str(venv / "bin" / "python"), "-m", "pip", "install", "--no-deps", "--force-reinstall", wheel], self.user)
-
-    def listening(self, tries: int = 90) -> bool:
-        """Wait for the satellite to say it is listening: measuring while it starts or talks measures that."""
-        status = self.where("~/.local/state/thalovant/voice-state.json")
-        for attempt in range(tries):
-            try:
-                found = json.loads(self.read(status) or "{}")
-                state, pid = found.get("state"), found.get("pid")
-            except (ValueError, AttributeError, Problem):
-                state, pid = None, None
-            # A satellite that died uncleanly leaves its last word behind: its process must be there.
-            if state == "listening" and (not isinstance(pid, int) or (self.root / "proc" / str(pid)).exists()):
-                return True
-            if attempt + 1 < tries:
-                self.sleep(1.0)
-        return False
-
-    def calibrate(self) -> bool:
-        """The satellite's own room pass, with nobody there; keeps only what `unattended` allows."""
-        if self.reboot_pending() and not self.dry_run:
-            self.say("Not calibrated: reboot the board first.")
-            return False
-        venv = self.venv()
-        tool = venv / "bin" / "thalovant-voice-tools" if venv else None
-        if tool is None or not (self.root / str(tool).lstrip("/")).exists():
-            self.say("Not calibrated: thalovant-voice-tools is not installed beside the satellite.")
-            return False
-        if self.voice() is None:
-            self.say("Not calibrated: pair the satellite first.")
-            return False
-        version = self.package_version("thalovant_voice_tools")
-        if version is None or version < TOOLS_NEEDED:
-            self.say("Not calibrated: thalovant-voice-tools %s or newer is needed (this board has %s). Older versions "
-                     "play their test sound at full strength." % (dotted(TOOLS_NEEDED),
-                                                                  dotted(version) if version else "an unknown one"))
-            return False
-        command = [str(tool), "--config", self.user.home + "/.config/thalovant/voice.yaml",
-                   "calibrate", "--json", "--room-only", "--no-prompt"]
-        if self.dry_run:
-            self.say("  $ " + " ".join(command))
-            return True
-        self.sleep(5.0)                                     # a satellite just restarted has not said so yet
-        if not self.listening():
-            self.say("Not calibrated: the satellite is not listening (`thalovant-voice status` says why).")
-            return False
-        self.say("Calibrating: the board plays a test sound and a sentence, and listens.")
-        code, out = self.run(command, self.user, 180)
-        report = None
-        for line in out.splitlines():
-            try:
-                event = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(event, dict) and event.get("event") == "report":
-                report = event
-        if code != 0 or report is None:
-            self.say("Not calibrated: the tool failed (%d): %s" % (code, out.strip()[-400:]))
-            return False
-        room = report.get("room") or {}
-        self.say("  floor %s, delay %s ms, tail %s ms, own sound on the wake model %s" % (
-            room.get("floor"), room.get("delay_ms"), room.get("speech_tail_ms", room.get("tail_ms")),
-            room.get("speech_self_wake_peak", room.get("self_wake_peak"))))
-        changes, notes = unattended(report, self.voice() or {}, self.starting, self.written())
-        for note in notes:
-            self.say("  " + note)
-        if not changes:
-            return True
-        if not self.set_voice(changes):
-            return False
-        self.remember(changes)
-        self.restart_satellite()
-        self.paid("satellite")
-        return True
+    def say_calibration(self) -> None:
+        """The satellite measures the room itself; this only says whether it can yet."""
+        have = self.package_version("thalovant_voice")
+        if have and have >= CALIBRATES:
+            self.say("The satellite measures this room by itself, by day, and raises its settings where the room asks.")
+        else:
+            self.say("Update the satellite to %s or newer for it to measure this room by itself." % dotted(CALIBRATES))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(prog="board.py", description=__doc__.split("\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list")
-    for name in ("check", "apply", "calibrate"):
+    for name in ("check", "apply"):
         command = sub.add_parser(name)
         command.add_argument("board")
         command.add_argument("--user", default=os.environ.get("SUDO_USER") or pwd.getpwuid(os.getuid()).pw_name,
@@ -1154,8 +1012,6 @@ def main(argv: Optional[List[str]] = None) -> int:
         if name == "apply":
             command.add_argument("--overclock", action="store_true", help="also the profile's overclock")
             command.add_argument("--force", action="store_true", help="apply to a board the profile does not name")
-            command.add_argument("--no-calibrate", action="store_true")
-            command.add_argument("--tools-wheel", help="a thalovant-voice-tools wheel to install first")
     args = parser.parse_args(argv)
     try:
         if args.command == "list":
@@ -1177,10 +1033,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             raise Problem("--user must be the account the satellite runs as, not root")
         if os.geteuid() != 0 and not args.dry_run:
             raise Problem("%s needs sudo" % args.command)
-        if args.command == "calibrate":
-            return 0 if board.calibrate() else 4
-        return board.apply(overclock=args.overclock, force=args.force, calibrate=not args.no_calibrate,
-                           tools_wheel=args.tools_wheel)
+        return board.apply(overclock=args.overclock, force=args.force)
     except Problem as error:
         print("board.py: %s" % error, file=sys.stderr)
         return 2

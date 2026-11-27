@@ -1,7 +1,6 @@
 """profiles/board.py against a board made of a temporary directory and scripted commands."""
 
 import importlib.util
-import json
 import pwd
 import os
 import shutil
@@ -45,8 +44,6 @@ class FakeBoard:
         self.volumes = {"@DEFAULT_AUDIO_SOURCE@": 1.0, "@DEFAULT_AUDIO_SINK@": 0.4}
         self.mixer = {}
         self.driver = False
-        self.report = None
-        self.tools = "0.1.11"
         self.satellite = "0.12.68"
         self.refuses = False
         self.kernel = "6.18.60+rpt-rpi-v8"
@@ -106,8 +103,6 @@ class FakeBoard:
             return 0, "".join('node.name = "%s"\n' % n for n in names if n and n not in self.absent)
         if tool == "alsactl":
             return 0, ""
-        if tool.endswith("thalovant-voice-tools"):
-            return 0, json.dumps({"event": "step", "step": "quiet"}) + "\n" + json.dumps(self.report) + "\n"
         if tool.endswith("/python"):
             if "-c" not in command:
                 return 0, ""
@@ -115,7 +110,7 @@ class FakeBoard:
             if code == board.TRY_VOICE:
                 self.tried = (self.root / command[-1].lstrip("/")).read_text()
                 return (1, "ConfigError: voice.yaml: unknown settings under 'speech': keep_seconds") if self.refuses else (0, "")
-            return 0, (self.tools if "thalovant_voice_tools" in code else self.satellite) + "\n"
+            return 0, self.satellite + "\n"
         raise AssertionError("unexpected command %r" % command)
 
 
@@ -166,14 +161,13 @@ class Bench(unittest.TestCase):
                  '[Service]\nExecStart="/home/pi/venv/bin/thalovant-voice" "run"\n')
         self.fake.user_units["thalovant-voice.service"] = "enabled"
         self.fake.user_units["thalovant-voice-tts.service"] = "enabled"
-        self.put("home/pi/.local/state/thalovant/voice-state.json", '{"state": "listening"}')
 
     def set_up(self, **kwargs):
         """The two runs a new board needs: before and after the reboot."""
         self.fake.packages.add("thalovant-devices")
-        self.assertEqual(self.board().apply(calibrate=False, **kwargs), 3)
+        self.assertEqual(self.board().apply(**kwargs), 3)
         self.reboot()
-        return self.board().apply(calibrate=False, **kwargs)
+        return self.board().apply(**kwargs)
 
 
 class Profiles(unittest.TestCase):
@@ -236,6 +230,15 @@ class BootFiles(unittest.TestCase):
 
 
 class Apply(Bench):
+    def test_apply_says_whether_the_satellite_will_measure_the_room(self):
+        self.pair()
+        self.fake.satellite = "0.12.68"
+        self.set_up()
+        self.assertIn("Update the satellite to 0.12.69", self.said[-1])
+        self.fake.satellite = "0.12.69"
+        self.assertEqual(self.board().apply(), 0)
+        self.assertIn("measures this room by itself", self.said[-1])
+
     def test_a_bare_board_reaches_its_profile_in_two_runs_and_checks_clean(self):
         for name in BOARDS:
             with self.subTest(name):
@@ -252,7 +255,7 @@ class Apply(Bench):
         self.set_up()
         before = {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         self.fake.calls.clear()
-        self.assertEqual(self.board().apply(calibrate=False), 0)
+        self.assertEqual(self.board().apply(), 0)
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()})
         changing = [c for c, _ in self.fake.calls
                     if c[0] in ("apt-get", "sh", "alsactl") or "restart" in c or "set-volume" in c or "cset" in c
@@ -275,7 +278,7 @@ class Apply(Bench):
         self.assertEqual(self.text("boot/firmware/config.txt"), STOCK_CONFIG)
 
     def test_what_is_replaced_is_kept(self):
-        self.board(stamp="first").apply(calibrate=False)
+        self.board(stamp="first").apply()
         kept = self.root / board.BACKUPS.lstrip("/") / "first/boot/firmware/config.txt"
         self.assertEqual(kept.read_text(), STOCK_CONFIG)
 
@@ -304,7 +307,7 @@ class Apply(Bench):
         target.parent.mkdir(parents=True)
         target.symlink_to(victim)
         with self.assertRaises(board.Problem):
-            self.board().apply(calibrate=False)
+            self.board().apply()
         self.assertEqual(victim.read_text(), "keep\n")
 
     def test_as_root_every_write_in_the_home_is_made_as_the_account(self):
@@ -327,8 +330,8 @@ class Apply(Bench):
                 mock.patch.object(board.os, "getgroups", lambda: [0]), \
                 mock.patch.object(board.os, "getgrouplist", lambda name, gid: [gid]), \
                 mock.patch.object(board.os, "replace", replace):
-            self.board().apply(calibrate=False)
-            self.board().apply(calibrate=False)
+            self.board().apply()
+            self.board().apply()
         home = [who for path, who in written if "home/pi" in str(path)]
         system = [who for path, who in written if "home/pi" not in str(path)]
         self.assertGreater(len(home), 5)
@@ -347,12 +350,6 @@ class Apply(Bench):
                 self.assertIsNone(who, command)
 
 
-def report(floor=20, delay=180, own=0.01, settle=900):
-    return {"event": "report", "room": {"floor": floor, "delay_ms": delay, "speech_tail_ms": 300, "self_wake_peak": own},
-            "voice": None, "settings": {"speech_rms": max(500, 2 * floor), "follow_up_settle_ms": settle,
-                                        "barge_in_threshold": round(min(0.95, max(0.7, own + 0.2)), 2)}}
-
-
 class NewCard(Bench):
     """What the independent review of 2026-11-27 found would break a board set up from nothing."""
 
@@ -364,9 +361,6 @@ class NewCard(Bench):
         self.fake.satellite = "0.12.55"
         before = self.text("home/pi/.config/thalovant/voice.yaml")
         self.assertEqual(self.set_up(), 2)
-        self.put("home/pi/venv/bin/thalovant-voice-tools", "")
-        self.assertEqual(self.board().apply(), 2)                        # and nothing is measured on a half set up board
-        self.assertEqual([c for c, _ in self.fake.calls if c[0].endswith("thalovant-voice-tools")], [])
         self.assertEqual(self.text("home/pi/.config/thalovant/voice.yaml"), before)
         self.assertTrue(any("0.12.67 or newer" in line for line in self.said))
         self.assertTrue(any(f.what == "the satellite" for f in self.board().check()))
@@ -399,7 +393,7 @@ class NewCard(Bench):
         bad = [f for f in self.board().check() if f.status != board.OK]
         self.assertIn("switches the board's own synthesiser off", bad[0].detail)
         self.fake.calls.clear()
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertFalse(self.tts_drop_in().exists())
         self.assertIn(["systemctl", "--user", "restart", "thalovant-voice-tts.service"], [c for c, _ in self.fake.calls])
 
@@ -419,7 +413,7 @@ class NewCard(Bench):
         self.assertEqual([f for f in self.board().check() if f.what == "/etc/thalovant/devices.yaml"][0].status, board.OK)
         self.put("etc/thalovant/devices.yaml", "mark1:\n  eyes: {level: 5}\n")
         self.said.clear()
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertEqual(self.text("etc/thalovant/devices.yaml"), "mark1:\n  eyes: {level: 5}\n")
         self.assertTrue(any("Add to it: user: pi; mark1.enabled: true" in line for line in self.said))
 
@@ -431,7 +425,7 @@ class NewCard(Bench):
         self.assertEqual({k: v for k, v in shipped.items() if v is not None}, board.PACKAGED_DEVICES)
         self.put("etc/thalovant/devices.yaml", (REPO / "packaging/devices.yaml").read_text())
         self.fake.calls.clear()
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertIn(["systemctl", "restart", "thalovant-aiy.service"], [c for c, _ in self.fake.calls])
 
     def test_a_reboot_is_remembered_until_there_has_been_one(self):
@@ -442,7 +436,7 @@ class NewCard(Bench):
         self.assertEqual(self.fake.volumes["@DEFAULT_AUDIO_SOURCE@"], 1.0)
         self.assertEqual(self.board().check()[1].what, "a reboot is waiting")
         self.reboot()
-        self.assertEqual(self.board().apply(calibrate=False), 0)
+        self.assertEqual(self.board().apply(), 0)
 
     def test_a_run_that_fails_half_way_still_asks_for_the_reboot(self):
         self.fake.packages.add("thalovant-devices")
@@ -467,7 +461,7 @@ class NewCard(Bench):
         self.assertEqual((data["speech"]["rms_threshold"], data["wake"]["barge_in_threshold"]), (250, 0.85))
         data["speech"]["rms_threshold"] = 500                              # now somebody chooses it
         self.put("home/pi/.config/thalovant/voice.yaml", yaml.safe_dump(data))
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertEqual(self.voice_yaml()["speech"]["rms_threshold"], 500)
 
     def test_a_driver_for_another_kernel_is_not_a_driver(self):
@@ -482,7 +476,7 @@ class SecondReview(Bench):
     def test_restarts_owed_by_a_run_that_failed_are_made_by_the_next(self):
         self.pair("speech:\n  tts_url: https://speech.example/tts\n")
         self.set_up()
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.put("home/pi/.config/pipewire/pipewire.conf.d/60-aiy-echo-cancel.conf", "# old\nx = 1\n")
         self.put("etc/thalovant/devices.yaml", (REPO / "packaging/devices.yaml").read_text())
         working = FakeBoard.__call__
@@ -494,36 +488,22 @@ class SecondReview(Bench):
 
         with mock.patch.object(FakeBoard, "__call__", fails):
             with self.assertRaises(board.Problem):
-                self.board().apply(calibrate=False)
+                self.board().apply()
         self.fake.calls.clear()
-        self.assertEqual(self.board().apply(calibrate=False), 0)
+        self.assertEqual(self.board().apply(), 0)
         made = [c for c, _ in self.fake.calls if "restart" in c]
         for command in (["systemctl", "restart", "thalovant-aiy.service"],
                         ["systemctl", "--user", "restart", "pipewire.service", "wireplumber.service"],
                         ["systemctl", "--user", "restart", "thalovant-voice.service"]):
             self.assertIn(command, made)
         self.fake.calls.clear()
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertEqual([c for c, _ in self.fake.calls if "restart" in c], [])
 
     def test_an_empty_reboot_mark_does_not_ask_for_ever(self):
         self.put(board.REBOOT_MARK.lstrip("/"), "")
         self.assertFalse(self.board().reboot_pending())
         self.assertFalse((self.root / board.REBOOT_MARK.lstrip("/")).exists())
-
-    def test_a_calibration_waits_for_the_reboot_and_for_a_living_satellite(self):
-        self.pair()
-        self.put("home/pi/venv/bin/thalovant-voice-tools", "")
-        self.put(board.REBOOT_MARK.lstrip("/"), "boot-1\n")
-        self.assertFalse(self.board().calibrate())
-        self.assertIn("reboot", self.said[-1])
-        self.reboot()
-        self.put("home/pi/.local/state/thalovant/voice-state.json", '{"state": "listening", "pid": 4321}')
-        self.assertFalse(self.board().calibrate())
-        self.assertIn("not listening", self.said[-1])
-        self.put("proc/4321/stat", "")
-        self.fake.report = report()
-        self.assertTrue(self.board().calibrate())
 
     def test_this_computer_by_any_name_is_not_another(self):
         import socket
@@ -541,7 +521,7 @@ class SecondReview(Bench):
         data = self.voice_yaml()
         data["wake"]["barge_in_threshold"] = 0.7
         self.put("home/pi/.config/thalovant/voice.yaml", yaml.safe_dump(data))
-        self.board().apply(calibrate=False)
+        self.board().apply()
         self.assertEqual(self.voice_yaml()["wake"]["barge_in_threshold"], 0.7)
 
     def test_an_unquoted_true_and_a_chosen_button_are_not_differences(self):
@@ -564,7 +544,7 @@ class SecondReview(Bench):
         self.set_up()
         self.fake.absent = {"alsa_input.platform-soc_sound.stereo-fallback"}
         with self.assertRaises(board.Problem):
-            self.board().apply(calibrate=False)
+            self.board().apply()
 
 
 class MoreBoot(unittest.TestCase):
@@ -615,97 +595,6 @@ class MoreBoot(unittest.TestCase):
         self.addCleanup(bench.doCleanups)
         bench.put("boot/firmware/config.txt", "include extra.txt\n")
         self.assertIn("config.txt include extra.txt", [f.what for f in bench.board().check() if f.status != board.OK])
-
-
-class Calibration(Bench):
-    START = {("speech", "rms_threshold"): 250, ("wake", "barge_in_threshold"): 0.45, ("wake", "follow_up_settle_ms"): 1500}
-    TUNED = {"speech": {"rms_threshold": 250}, "wake": {"barge_in_threshold": 0.45, "threshold": 0.4,
-                                                        "follow_up_settle_ms": 1500}}
-
-    def decide(self, voice=None, written=None, **measured):
-        return board.unattended(report(**measured), voice or self.TUNED, self.START, written or {})
-
-    def test_a_quiet_room_changes_nothing_and_shortens_nothing(self):
-        self.assertEqual(self.decide(settle=600)[0], {})
-
-    def test_what_the_room_asks_for_is_written(self):
-        changes, _ = self.decide(floor=300, own=0.62, settle=2100)
-        self.assertEqual(changes, {("speech", "rms_threshold"): 600, ("wake", "barge_in_threshold"): 0.82,
-                                   ("wake", "follow_up_settle_ms"): 2100})
-
-    def test_one_noisy_day_does_not_stay(self):
-        noisy = {"speech": {"rms_threshold": 600}, "wake": {"barge_in_threshold": 0.82, "follow_up_settle_ms": 2100}}
-        written = {"speech.rms_threshold": 600, "wake.barge_in_threshold": 0.82, "wake.follow_up_settle_ms": 2100}
-        changes, _ = self.decide(noisy, written)
-        self.assertEqual(changes, {("speech", "rms_threshold"): 250, ("wake", "barge_in_threshold"): 0.45,
-                                   ("wake", "follow_up_settle_ms"): 1500})
-
-    def test_a_very_loud_room_and_a_very_loud_speaker_stay_within_bounds(self):
-        changes, notes = self.decide(floor=12000, own=0.99, settle=60000)
-        self.assertNotIn(("speech", "rms_threshold"), changes)
-        self.assertEqual(changes[("wake", "barge_in_threshold")], 0.9)
-        self.assertEqual(changes[("wake", "follow_up_settle_ms")], 5000)
-        self.assertIn("too loud to judge", notes[0])
-
-    def test_a_value_somebody_chose_is_left_alone(self):
-        chosen = {"speech": {"rms_threshold": 333}, "wake": {"barge_in_threshold": 0.6}}
-        changes, notes = self.decide(chosen, floor=300, own=0.62)
-        self.assertEqual(changes, {("wake", "follow_up_settle_ms"): 1500})
-        self.assertEqual(sum("somebody chose it" in n for n in notes), 2)
-
-    def test_a_speaker_that_was_not_heard_changes_no_settle_time(self):
-        changes, notes = self.decide(delay=None, settle=3000)
-        self.assertNotIn(("wake", "follow_up_settle_ms"), changes)
-        self.assertIn("did not hear", notes[0])
-
-    def paired_and_ready(self):
-        self.pair("speech:\n  tts_url: https://speech.example/tts\n")
-        self.put("home/pi/venv/bin/thalovant-voice-tools", "")
-        self.fake.report = report(settle=1900)
-        self.fake.packages.add("thalovant-devices")
-        self.board().apply()
-        self.reboot()
-
-    def test_apply_runs_the_calibration_and_writes_what_it_may(self):
-        self.paired_and_ready()
-        self.fake.calls.clear()
-        self.assertEqual(self.board().apply(), 0)
-        tool = [c for c, who in self.fake.calls if c[0].endswith("thalovant-voice-tools")]
-        self.assertEqual(tool[0][1:], ["--config", "/home/pi/.config/thalovant/voice.yaml", "calibrate", "--json",
-                                       "--room-only", "--no-prompt"])
-        self.assertEqual(self.voice_yaml()["wake"]["follow_up_settle_ms"], 1900)
-        self.assertEqual(self.voice_yaml()["speech"]["rms_threshold"], 250)
-        self.fake.report = report(settle=1000)                               # a later, better measurement
-        self.board().apply()
-        self.assertEqual(self.voice_yaml()["wake"]["follow_up_settle_ms"], 1500)
-
-    def test_a_satellite_that_is_not_listening_is_not_measured(self):
-        self.paired_and_ready()
-        self.put("home/pi/.local/state/thalovant/voice-state.json", '{"state": "starting"}')
-        self.assertEqual(self.board().apply(), 4)
-        self.assertEqual([c for c, _ in self.fake.calls if c[0].endswith("thalovant-voice-tools")], [])
-        self.assertIn("not listening", self.said[-1])
-
-    def test_a_tool_that_would_play_at_full_strength_is_not_run(self):
-        self.pair()
-        self.put("home/pi/venv/bin/thalovant-voice-tools", "")
-        for version in ("0.1.10", "garbage"):
-            self.fake.tools = version
-            self.assertFalse(self.board().calibrate())
-        self.assertEqual([c for c, _ in self.fake.calls if c[0].endswith("thalovant-voice-tools")], [])
-        self.assertIn("0.1.11 or newer", self.said[-1])
-
-    def test_an_old_wheel_is_not_installed(self):
-        self.pair()
-        self.board().install_tools("/tmp/x/thalovant_voice_tools-0.1.10-py3-none-any.whl")
-        self.assertEqual([c for c, _ in self.fake.calls if "pip" in c], [])
-        self.board().install_tools("/tmp/x/thalovant_voice_tools-0.1.11-py3-none-any.whl")
-        self.assertEqual(len([c for c, _ in self.fake.calls if "pip" in c]), 1)
-
-    def test_without_the_tool_apply_says_so(self):
-        self.pair()
-        self.assertFalse(self.board().calibrate())
-        self.assertIn("not installed", self.said[-1])
 
 
 if __name__ == "__main__":
