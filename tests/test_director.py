@@ -215,7 +215,180 @@ class NewFirmwareTests(unittest.TestCase):
         b.advance(1.0, b.snap("listening", notifications={"count": 1, "unread": 1, "items": [{"id": "n", "read": False}]}))
         since = len(b.link.sent)
         b.director.farewell()
-        self.assertEqual(b.link.sent[since:], ["mouth.reset", "eyes.reset", "mouth.level=16"])
+        self.assertEqual(b.link.sent[since:], ["eyes.level=30", "mouth.reset", "eyes.reset", "mouth.level=16"])
+
+    def expressive(self, sync=None, **mark1):
+        b = Bench(mark1=mark1, sync=sync)
+        b.director.handle("version", d.protocol.Event(d.protocol.VERSION, "1.6.0"), b.t)
+        b.link.fast = True
+        b.advance(2.5, b.snap("listening"))
+        return b
+
+    def test_the_new_faceplate_is_told_its_settings_once_and_again_after_a_redraw(self):
+        b = self.expressive()
+        wanted = ["eyes.fade=180", "mouth.speed=110", "system.watch=60"]
+        self.assertEqual([l for l in b.link.sent if l in wanted], wanted)
+        since = len(b.link.sent)
+        b.advance(3.0)
+        self.assertEqual([l for l in b.link.sent[since:] if l in wanted], [])
+        b.director.handle(d.protocol.ASLEEP, d.protocol.Event(d.protocol.ASLEEP), b.t)
+        b.advance(1.0)
+        again = b.link.sent[since:]
+        self.assertEqual([l for l in again if l in wanted], wanted)
+        self.assertTrue(any(l.startswith("eyes.color") for l in again), again)
+
+    def test_leaving_on_purpose_puts_the_faceplates_settings_back(self):
+        b = self.expressive()
+        since = len(b.link.sent)
+        b.director.farewell()
+        self.assertEqual(b.link.sent[since:], ["eyes.level=30", "system.watch=0", "eyes.fade=0", "mouth.speed=150", "mouth.reset", "eyes.reset", "mouth.level=16"])
+        since = len(b.link.sent)
+        b.director.farewell(going_down=True)
+        self.assertIn("system.watch=1", b.link.sent[since:])
+        self.assertEqual(b.link.sent[-1], "mouth.level=16")
+        b.local = datetime(2026, 11, 22, 23, 30)
+        b.director.farewell(going_down=True)
+        self.assertEqual(b.link.sent[-1], "mouth.level=3")
+
+    def test_the_lips_glide_with_the_voice_and_snap_shut(self):
+        class Voice:
+            lead = 0.1
+            shape_now, energy = 4, 0.0
+
+            def present(self):
+                return True
+
+            def shape(self, text=""):
+                return self.shape_now
+
+            def level(self, lead=0.0):
+                return self.energy
+
+            def finish(self, text=""):
+                pass
+
+        voice = Voice()
+        b = self.expressive(sync=voice)
+        since = len(b.link.sent)
+        b.advance(0.3, b.snap("speaking"))
+        self.assertIn("mouth.lips=18,0", b.link.sent[since:])
+        voice.shape_now, voice.energy = 0, 1.0                      # a wide open vowel, loud
+        since = len(b.link.sent)
+        b.advance(0.6)
+        lips = [tuple(int(n) for n in l.split("=")[1].split(",")) for l in b.link.sent[since:] if l.startswith("mouth.lips")]
+        self.assertEqual(lips[-1], (22, 6))
+        self.assertTrue(len(lips) >= 3 and all(a[1] <= c[1] for a, c in zip(lips, lips[1:])), lips)   # through the sizes between
+        voice.energy = 0.1                                          # the same vowel, quiet: less open
+        b.advance(0.6)
+        last = [l for l in b.link.sent if l.startswith("mouth.lips")][-1]
+        self.assertLessEqual(int(last.split(",")[1]), 3)
+        voice.shape_now = 4                                         # b, p, m
+        since = len(b.link.sent)
+        b.advance(0.15)
+        shut = [l for l in b.link.sent[since:] if l.startswith("mouth.lips")]
+        self.assertTrue(shut and shut[-1].endswith(",0"), shut)
+        self.assertEqual([l for l in b.link.sent if l.startswith("mouth.viseme")], [])
+
+    def test_the_eyes_brighten_with_the_voice_and_go_back(self):
+        class Voice:
+            lead, energy = 0.1, 0.0
+
+            def present(self):
+                return True
+
+            def shape(self, text=""):
+                return 4
+
+            def level(self, lead=0.0):
+                return self.energy
+
+            def finish(self, text=""):
+                pass
+
+        voice = Voice()
+        b = self.expressive(sync=voice)
+        since = len(b.link.sent)
+        b.advance(0.8, b.snap("speaking"))
+        voice.energy = 1.0
+        b.advance(0.5)
+        voice.energy = 0.0
+        b.advance(0.8)
+        levels = [int(l.split("=")[1]) for l in b.link.sent[since:] if l.startswith("eyes.level")]
+        self.assertTrue(levels and min(levels) < 20 and 30 in levels, levels)
+        since = len(b.link.sent)
+        b.advance(1.0, b.snap("listening"))
+        self.assertEqual([l for l in b.link.sent[since:] if l.startswith("eyes.level")][-1:], ["eyes.level=30"])
+        b.link.fast = False                                         # the slow line is left alone
+        since = len(b.link.sent)
+        voice.energy = 0.0
+        b.advance(1.0, b.snap("speaking"))
+        self.assertEqual([l for l in b.link.sent[since:] if l.startswith("eyes.level")], [])
+
+    def test_a_volume_turn_while_speaking_restores_the_brightness_before_the_bar(self):
+        class Voice:
+            lead, energy = 0.1, 0.0
+
+            def present(self):
+                return True
+
+            def shape(self, text=""):
+                return 4
+
+            def level(self, lead=0.0):
+                return self.energy
+
+            def finish(self, text=""):
+                pass
+
+        voice = Voice()
+        b = Bench(sync=voice)
+        b.director.handle("version", d.protocol.Event(d.protocol.VERSION, "1.5.0"), b.t)
+        b.link.fast = True
+        b.advance(2.5, b.snap("listening"))
+        b.advance(1.0, b.snap("speaking"))
+        self.assertIsNotNone(b.director._glow_level)
+        since = len(b.link.sent)
+        b.director.handle(d.protocol.VOLUME_UP, d.protocol.Event(d.protocol.VOLUME_UP), b.t)
+        b.advance(0.3)
+        eyes = [l for l in b.link.sent[since:] if l.startswith(("eyes.level", "eyes.volume"))]
+        first_bar = next(i for i, l in enumerate(eyes) if l.startswith("eyes.volume"))
+        self.assertEqual(eyes[:first_bar][-1:], ["eyes.level=30"])
+        self.assertEqual([l for l in eyes[first_bar:] if l.startswith("eyes.level")], [])
+
+    def test_the_glow_falls_over_its_time_not_at_once(self):
+        class Voice:
+            lead, energy = 0.1, 1.0
+
+            def present(self):
+                return True
+
+            def shape(self, text=""):
+                return 0
+
+            def level(self, lead=0.0):
+                return self.energy
+
+            def finish(self, text=""):
+                pass
+
+        voice = Voice()
+        b = self.expressive(sync=voice)
+        b.advance(1.0, b.snap("speaking"))
+        voice.energy = 0.0
+        b.advance(0.1)
+        self.assertGreater(b.director._glow, 0.5)
+        b.advance(0.4)
+        self.assertEqual(b.director._glow, 0.0)
+
+    def test_a_short_sleep_time_is_raised_and_none_is_kept(self):
+        for setting, said in ((5, "system.watch=45"), (0, "system.watch=0"), (600, "system.watch=600")):
+            b = self.expressive(sleep_after=setting)
+            self.assertIn(said, b.link.sent, setting)
+
+    def test_firmware_1_5_gets_neither_lips_nor_settings(self):
+        b = self.bench()
+        b.advance(1.0, b.snap("speaking"))
+        self.assertEqual([l for l in b.link.sent if l.startswith(("mouth.lips", "eyes.fade", "mouth.speed", "system.watch"))], [])
 
     def test_stock_firmware_is_sent_none_of_it(self):
         b = Bench()

@@ -12,14 +12,19 @@ mark1:                           # the Mycroft Mark 1 faceplate
   enabled: auto                  # auto: when the serial port exists | true | false
   # port: /dev/ttyAMA0           # or socket://127.0.0.1:5555 for the virtual faceplate
   # fast_link: true            # firmware 1.5 only (firmware/mark1): its faster, answered serial line
+  # sleep_after: 60            # firmware 1.6: the face sleeps after this long without this program (45 or more); 0: never
   # reset_gpio: 4                # the Arduino's reset line; lets the daemon reset a faceplate that stops answering
   eyes:
     # color: "#7d8fff"
     # level: 30                  # 1 to 30
     # idle_blink: true
+    # fade_ms: 180               # firmware 1.6: how long a change of colour takes; 0: at once
+    # speech_glow: true          # the eyes brighten with the voice (firmware 1.5 or later)
   mouth:
     idle: blank                  # blank | clock | smile | info (time, date and temperature in turn)
     # smile_after: true          # a short smile when a conversation ends
+    # lips: true                 # firmware 1.6: speaking draws lips of every size (false: seven shapes)
+    # scroll_ms: 110             # firmware 1.6: a scrolling text moves one LED this often
   clock:
     # style: auto                # auto (follows the satellite's `location.clock`) | 24h | 12h
     # show_seconds: 8

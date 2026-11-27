@@ -511,12 +511,13 @@ class ControlTests(unittest.TestCase):
             control.ControlClient(self.endpoint, opener=Opener()).call("GET", "/v1/volume")
 
     def test_a_call_that_waited_too_long_for_a_silent_satellite_is_not_made_late(self):
-        gate = threading.Event()
+        gate, begun = threading.Event(), threading.Event()
 
         class Slow:
             def __init__(self): self.calls = []
             def call(self, method, route, body=None):
                 self.calls.append(route)
+                begun.set()
                 gate.wait(5)
                 return {"ok": True}
 
@@ -524,7 +525,7 @@ class ControlTests(unittest.TestCase):
         actions = control.Actions(slow)
         try:
             actions.press()                                   # the worker is now stuck in this one
-            time.sleep(0.1)
+            self.assertTrue(begun.wait(5))                    # (on a busy machine it may take a while to get there)
             actions.stop()                                    # queued behind it
             real = time.monotonic
             control.time.monotonic = lambda: real() + control.STALE_SECONDS + 1     # ...and a long wait goes by

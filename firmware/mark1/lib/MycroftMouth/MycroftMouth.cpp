@@ -57,6 +57,48 @@ void MycroftMouth::setLevel(long level) {
 	}
 }
 
+void MycroftMouth::setSpeed(long ms) {
+	textStep = (uint16_t) constrain(ms, 40L, 400L);
+}
+
+// The square root of n, whole.
+static uint8_t isqrt(uint16_t n) {
+	uint8_t root = 0;
+	for (uint8_t bit = 0x80; bit; bit >>= 1) {
+		uint16_t next = root | bit;
+		if (next * next <= n)
+			root = (uint8_t) next;
+	}
+	return root;
+}
+
+void MycroftMouth::lips(long width, long height) {
+	if (state == TEXT || state == ICON)
+		return;
+	uint8_t w = (uint8_t) constrain(width, 2L, (long) OUT_SIZE) & ~1;
+	uint8_t h = (uint8_t) constrain(height, 0L, 6L);
+
+	state = VISEME;
+	ht1632.clear();
+	uint8_t first = (OUT_SIZE - w) / 2, last = first + w - 1;
+	for (uint8_t x = first; x <= last; x++) {
+		// The distance from the middle in half columns, and how open an ellipse is there.
+		int8_t d = 2 * x - (OUT_SIZE - 1);
+		uint16_t inside = (uint16_t) w * w - (uint16_t) (d * d);
+		uint8_t open = (uint8_t) (((uint16_t) isqrt(inside) * h + w / 2) / w);
+		uint8_t top = 3 - open / 2, bottom = top + open + 1;
+		uint8_t mask = (uint8_t) (1 << bottom);
+		if (h)
+			mask |= (uint8_t) (1 << top);
+		if (h && (x == first || x == last))
+			for (uint8_t row = top; row < bottom; row++)
+				mask |= (uint8_t) (1 << row);		// the corners of the mouth
+		char column[2] = { (char) (mask & 0x0F), (char) (mask >> 4) };
+		ht1632.drawImage(column, 1, PLATE_HEIGHT, x, 0);
+	}
+	ht1632.render();
+}
+
 void MycroftMouth::reset() {
 	state = NONE;
 	textWd = 0;
@@ -387,7 +429,7 @@ void MycroftMouth::updateText() {
 			// center short text
 			textIdx = OUT_SIZE - (OUT_SIZE - textWd) / 2;
 		}
-		nextTime = millis() + 150;
+		nextTime = millis() + textStep;
 	}
 }
 

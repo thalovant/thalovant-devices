@@ -42,6 +42,9 @@ BAUD = 9600
 #: after 0.53 ms at 38400. See firmware/mark1.
 FAST_BAUD = 19200
 FAST_FIRMWARE = (1, 5, 0)
+#: The first of our firmwares that draws lips of any size, fades colours, scrolls at a chosen speed and can fall
+#: asleep when nobody speaks to it.
+EXPRESSIVE_FIRMWARE = (1, 6, 0)
 #: Time on the wire for one byte at 9600 baud (start bit, eight data bits, stop bit).
 BYTE_SECONDS = 10.0 / BAUD
 
@@ -108,7 +111,7 @@ def text_width(text: str) -> int:
     return max(0, total - FONT_GUTTER)
 
 
-def scroll_seconds(text: str) -> float:
+def scroll_seconds(text: str, step: float = SCROLL_STEP_SECONDS) -> float:
     """How long the faceplate takes to scroll `text` across once, from the right edge to gone.
 
     Text that fits in 32 LEDs does not scroll: it is centred and stays. The figure for that is the
@@ -117,7 +120,7 @@ def scroll_seconds(text: str) -> float:
     width = text_width(text)
     if width <= SCREEN_WIDTH:
         return 2.5 + 0.12 * len(text)
-    return (width + SCREEN_WIDTH) * SCROLL_STEP_SECONDS
+    return (width + SCREEN_WIDTH) * step
 
 
 def chunk_text(text: str, limit: int = TEXT_CHUNK) -> List[str]:
@@ -183,6 +186,34 @@ def has_fast_link(version: Optional[str]) -> bool:
         return tuple(int(part) for part in str(version).split(".")) >= FAST_FIRMWARE
     except ValueError:
         return False
+
+
+def has_expressions(version: Optional[str]) -> bool:
+    """Is this a firmware with drawn lips, colour fades, a scroll speed and sleep (`1.6.0` or later)?"""
+    try:
+        return tuple(int(part) for part in str(version).split(".")) >= EXPRESSIVE_FIRMWARE
+    except ValueError:
+        return False
+
+
+def eyes_fade(milliseconds: int) -> str:
+    """How long a change of colour takes from now on (firmware 1.6; 0: at once)."""
+    return "eyes.fade=%d" % max(0, min(2000, int(milliseconds)))
+
+
+def mouth_lips(width: int, height: int) -> str:
+    """Lips `width` LEDs wide (2 to 32) and `height` rows open (0 to 6), drawn by the faceplate (firmware 1.6)."""
+    return "mouth.lips=%d,%d" % (max(2, min(32, int(width))), max(0, min(6, int(height))))
+
+
+def mouth_speed(milliseconds: int) -> str:
+    """How long a scrolling text takes to move one LED (firmware 1.6; 150 at start)."""
+    return "mouth.speed=%d" % max(40, min(400, int(milliseconds)))
+
+
+def system_watch(seconds: int) -> str:
+    """Fall asleep after this long without a command; 0: never (firmware 1.6)."""
+    return "system.watch=%d" % max(0, min(3600, int(seconds)))
 
 
 def eyes_flash(rgb: Tuple[int, int, int], milliseconds: int) -> str:
@@ -315,6 +346,8 @@ MUTE = "mute"
 ECHO = "echo"
 #: Our firmware's answer to a command once it has done it, with how many characters it took.
 ACK = "ack"
+#: Our firmware says it has fallen asleep: nobody had spoken to it for the time asked.
+ASLEEP = "asleep"
 OTHER = "other"
 
 MENU_LINES = {
@@ -369,6 +402,8 @@ class LineParser:
             return Event(BUTTON)
         if line == "mic.mute.toggle":
             return Event(MUTE)
+        if line == "face.asleep":
+            return Event(ASLEEP)
         if line == "volume.up":
             return Event(VOLUME_UP)
         if line == "volume.down":

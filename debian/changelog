@@ -1,3 +1,17 @@
+thalovant-devices (0.10.0) unstable; urgency=medium
+
+  * Mark 1 faceplate firmware 1.6.0: lips of any size, eye colours that fade,
+    a chosen scroll speed, and a face that falls asleep when nothing speaks to
+    it. The fonts are stored once and the decimal-maths library is gone, which
+    is where the room came from.
+  * tools/net-keeper: a timer that keeps a board on a good Wi-Fi connection
+    (not part of the package).
+  * With it the daemon draws lips that follow the sound, fades colours, scrolls
+    faster, and asks the face to sleep if it stops; with 1.5 or later the eyes
+    brighten with the voice. Older firmware is driven as before.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 21:55:00 -0500
+
 thalovant-devices (0.9.0) unstable; urgency=medium
 
   * Mark 1 faceplate firmware 1.5.0, now kept in firmware/mark1: a faster line

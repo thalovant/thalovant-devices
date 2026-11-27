@@ -380,10 +380,10 @@ class FastLinkTests(unittest.TestCase):
 
     def test_a_mouth_brightness_waiting_is_not_dropped_with_the_pictures(self):
         link = linkmod.FaceplateLink(FakePort, queue.Queue())
-        for line in ("mouth.level=3", "mouth.text=OLD", "weather.display=1,x=2,AA"):
+        for line in ("mouth.level=3", "mouth.speed=110", "mouth.text=OLD", "weather.display=1,x=2,AA"):
             link.send(line)
         link.drop_pending("mouth.")
-        self.assertEqual([item[1] for item in link._pending], ["mouth.level=3", "weather.display=1,x=2,AA"])
+        self.assertEqual([item[1] for item in link._pending], ["mouth.level=3", "mouth.speed=110", "weather.display=1,x=2,AA"])
 
 
 if __name__ == "__main__":

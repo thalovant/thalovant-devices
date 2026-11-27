@@ -67,9 +67,10 @@ class SpeechSync:
         found = self._where()
         return Path(found) if found else None
 
-    def level(self) -> Optional[float]:
+    def level(self, lead: float = LAMP_LEAD_SECONDS) -> Optional[float]:
         """How loud the voice is at this instant, 0 to 1 against its own loud parts; 0 before the first sound and in
-        the gaps; None when nothing being spoken is described. For a lamp that moves with the voice."""
+        the gaps; None when nothing being spoken is described. For a lamp that moves with the voice (`lead` seconds
+        ahead of the sound; the mouth asks with its own)."""
         if not self.active():
             return None
         anchor = self._doc.get("anchor")
@@ -82,7 +83,7 @@ class SpeechSync:
         loud = self._loud[1]
         if loud is None:
             return None
-        t = self._wall() - float(anchor) + LAMP_LEAD_SECONDS
+        t = self._wall() - float(anchor) + lead
         if t < self._starts[0]:
             return 0.0
         low, high = 0, len(self._starts) - 1

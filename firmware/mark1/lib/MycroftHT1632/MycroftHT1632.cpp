@@ -48,7 +48,7 @@ void MycroftHT1632::drawImagePgm(const char * img, char width, char height, char
 
 			if (loc_y % 4 == 0) {
 				mask = (height - loc_y >= 4) ? 0b00001111 : (0b00001111 >> (4 - (height - j))) & 0b00001111;
-				int idx = (int) ceil((float) height / 4.0f) * i + j / 4 + offset;
+				int idx = ((height + 3) / 4) * i + j / 4 + offset;
 				mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] = (mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] & (~mask) & 0b00001111) | (((char) pgm_read_byte(&(img[idx]))) & mask) | MASK_NEEDS_REWRITING;
 			} else {
 				// If carryover_valid is NOT true, then this is the first set to be copied.    (char) pgm_read_byte(&(anim[idx][j]))
@@ -60,7 +60,7 @@ void MycroftHT1632::drawImagePgm(const char * img, char width, char height, char
 					if (loc_y > 0) {
 						mask = (height - loc_y >= 4) ? 0b00001111 : (0b00001111 >> (4 - (height - j))) & 0b00001111; // Mask bottom
 						mask = (0b00001111 << carryover_num) & mask; // Mask top
-						int idx = (int) ceil((float) height / 4.0f) * i + j / 4 + offset;
+						int idx = ((height + 3) / 4) * i + j / 4 + offset;
 						mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] = (mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] & (~mask) & 0b00001111) | ((((char) pgm_read_byte(&(img[idx]))) << carryover_num) & mask) | MASK_NEEDS_REWRITING;
 					}
 					carryover_valid = true;
@@ -76,11 +76,11 @@ void MycroftHT1632::drawImagePgm(const char * img, char width, char height, char
 						// There is data in the carry-over buffer. Copy that data and the values from the current cell into mem.
 						// The inclusion of a carryover_num term is to account for the presence of the carryover data  when calculating the bottom clipping.
 						mask = (height - loc_y >= 4) ? 0b00001111 : (0b00001111 >> (4 - (height + carryover_num - j))) & 0b00001111; // Mask bottom
-						int idx = (int) ceil((float) height / 4.0f) * i + j / 4 + offset;
+						int idx = ((height + 3) / 4) * i + j / 4 + offset;
 						mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] = (mem[_tgtBuffer][GET_ADDR_FROM_X_Y(loc_x, loc_y)] & (~mask) & 0b00001111) | ((((char) pgm_read_byte(&(img[idx]))) << carryover_num) & mask) | (carryover_y >> (4 - carryover_num) & mask) | MASK_NEEDS_REWRITING;
 					}
 				}
-				int idx = (int) ceil((float) height / 4.0f) * i + j / 4 + offset;
+				int idx = ((height + 3) / 4) * i + j / 4 + offset;
 				carryover_y = ((char) pgm_read_byte(&(img[idx])));
 			}
 		}

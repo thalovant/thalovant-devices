@@ -41,6 +41,8 @@ void EyesProcessor::process(String& cmd) {
 	} else if (cmd.startsWith("level=")) {
 		// substring(6) to skip "level="
 		eyes.updateBrightness((uint8_t) cmd.substring(6).toInt());
+	} else if (cmd.startsWith("fade=")) {
+		eyes.setFade(cmd.substring(5).toInt());
 	} else if (cmd.startsWith("flash=") || cmd.startsWith("pulse=")) {
 		// flash=<colour>,<milliseconds lit and dark>   pulse=<colour>,<milliseconds a breath>
 		int comma = cmd.indexOf(',');

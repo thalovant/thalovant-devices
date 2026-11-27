@@ -134,6 +134,9 @@ SCHEMA: Dict[str, Any] = {
         "rate": Field("int", 9600, lo=1200, hi=115200),
         # With firmware 1.5 (firmware/mark1): move to its faster, answered line. Older firmware never is.
         "fast_link": Field("bool", True),
+        # Firmware 1.6: the face falls asleep after this long without a word from this program (it crashed, or the
+        # Pi hung); at least 45. 0: never.
+        "sleep_after": Field("int", 60, lo=0, hi=3600),
         # The Arduino's reset line is on the Pi's GPIO 4 (header pin 7). Left unset, a faceplate
         # that stops answering is only reported, never reset.
         "reset_gpio": Field("int", None, lo=0, hi=57, nullable=True),
@@ -141,12 +144,20 @@ SCHEMA: Dict[str, Any] = {
             "color": Field("colour", (125, 143, 255)),
             "level": Field("int", 30, lo=1, hi=30),
             "idle_blink": Field("bool", True),
+            # Firmware 1.6: how long a change of colour takes (0: at once).
+            "fade_ms": Field("int", 180, lo=0, hi=2000),
+            # While the assistant speaks, the eyes brighten with its voice (firmware 1.5 or later, by day).
+            "speech_glow": Field("bool", True),
         },
         "mouth": {
             # What the mouth shows when nothing is going on.
             "idle": Field("str", "blank", choices=("blank", "clock", "smile", "info")),
             # A short smile when a conversation ends.
             "smile_after": Field("bool", True),
+            # Firmware 1.6: speaking moves lips of every size, drawn from the sound (false: the seven shapes).
+            "lips": Field("bool", True),
+            # Firmware 1.6: how long a scrolling text takes to move one LED (older firmware: always 150).
+            "scroll_ms": Field("int", 110, lo=40, hi=400),
         },
         "clock": {
             "style": Field("str", "auto", choices=("auto", "24h", "12h")),

@@ -84,6 +84,23 @@ CLOSED_LIPS = 4
 FLAP = (2, 0, 3, 4, 2, 6, 0, 5, 4, 3, 2, 4)
 FLAP_HZ = 7.0
 VISEME_MIN_GAP = 0.06
+#: Drawn lips (firmware 1.6): the width and the opening each of the seven shapes asks for.
+LIPS = {0: (22, 6), 1: (10, 3), 2: (18, 5), 3: (24, 2), 4: (18, 0), 5: (16, 2), 6: (18, 1)}
+#: How often the lips may be redrawn, and how far they go towards what is asked each time (closing is quicker, so
+#: that b, p and m snap shut).
+LIPS_MIN_GAP = 0.04
+LIPS_EASE = 0.6
+LIPS_CLOSE_EASE = 0.85
+#: Eyes that follow the voice: the share of their brightness in silence, how long they take to fall back, the
+#: least time between two changes, and the dimmest setting worth moving (the night's is lower).
+GLOW_FLOOR = 0.55
+GLOW_FALL_SECONDS = 0.3
+GLOW_MIN_GAP = 0.08
+GLOW_MIN_BASE = 8
+#: The shortest sleep time sent: this program may be quiet for 30 seconds on the stock line.
+SLEEP_LEAST = 45
+#: Before 1.6 a change of brightness redraws open eyes over a blink: none while one runs.
+GLOW_BLINK_PAUSE = 0.4
 #: A smile when a conversation ends, as people close one.
 SMILE_SECONDS = 1.2
 #: A person at rest blinks fifteen to twenty times a minute, unevenly: mostly every two to five seconds, sometimes
@@ -138,6 +155,16 @@ class TextItem:
 
 class System:
     """What the faceplate's menu may do to this computer. Replaceable, so that tests touch nothing."""
+
+    def going_down(self) -> bool:
+        """Is the computer shutting down or restarting?"""
+        import subprocess
+
+        try:
+            done = subprocess.run(["systemctl", "is-system-running"], capture_output=True, text=True, timeout=3, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return done.stdout.strip() == "stopping"
 
     def reboot(self) -> None:
         self._run(["systemctl", "reboot"])
@@ -197,6 +224,15 @@ class Director:
         self._force_redraw = True
         self.firmware: Optional[str] = None
         self._effects = False                    # our firmware: the faceplate flashes, pulses and dims the mouth
+        self._expressive = False                 # and, from 1.6, draws lips, fades, scrolls at a speed and can sleep
+        self._settings_sent = False
+        self._lips = [18.0, 0.0]                 # the lips as they are, and as they were last said
+        self._lips_sent: Optional[Tuple[int, int]] = None
+        self._glow = 0.0
+        self._glow_at = 0.0
+        self._glow_tick = 0.0
+        self._glow_pause_until = 0.0
+        self._glow_level: Optional[int] = None
         self._mouth_level: Optional[int] = None
         self._mouth_level_at = 0.0
         # what is on the faceplate now
@@ -264,6 +300,8 @@ class Director:
             self._force_redraw = True
         elif kind == "version":
             self._set_firmware(event.value)
+        elif kind == protocol.ASLEEP:
+            self._force_redraw = True            # it thought nobody was there: draw the scene again
         elif kind == "redraw":
             self._force_redraw = True            # the link lost something, or has only now become good
         elif kind == "disconnect":
@@ -286,9 +324,9 @@ class Director:
 
     def _set_firmware(self, version: str) -> None:
         self.firmware = version
-        effects = protocol.has_fast_link(version)
-        if effects != self._effects:
-            self._effects = effects
+        effects, expressive = protocol.has_fast_link(version), protocol.has_expressions(version)
+        if effects != self._effects or expressive != self._expressive:
+            self._effects, self._expressive = effects, expressive
             self._force_redraw = True            # what moves is now (or no longer) the faceplate's to run
 
     def _knob(self, direction: int, now: float) -> None:
@@ -421,12 +459,15 @@ class Director:
             self._eyes = None
             self._mouth = None
             self._mouth_level = None
+            self._settings_sent = False
+            self._glow_level = None
             self._force_redraw = False
             self.link.send("system.version")
         self._admit_text(snap, now)
         self._apply_eyes(self._eyes_plan(snap, now), now)
         self._apply_mouth(self._mouth_plan(snap, now), now)
         self._apply_mouth_level(now)
+        self._apply_settings()
         self._animate(snap, now)
 
     def _ready(self, now: float) -> bool:
@@ -742,6 +783,10 @@ class Director:
             if not self._effects or prev.level == plan.level:
                 return                              # the pulse animator owns the level while it pulses
         send = self.link.send
+        if self._glow_level is not None:
+            # As bright as planned before anything new is drawn: setting it afterwards would redraw over it on a 1.5.
+            self._send_level(plan.level, now)
+            self._glow_level = None
         if self._effects and plan.mode in ("notify", "pulse"):
             # Our firmware runs the movement itself: one line starts it, and the colour that follows ends it.
             if prev is None or (prev.mode in ("spin", "volume") and plan.mode != prev.mode):
@@ -787,13 +832,40 @@ class Director:
         if wanted != self._mouth_level or now - self._mouth_level_at >= MOUTH_LEVEL_EVERY:
             self._mouth_level, self._mouth_level_at = wanted, now
             self.link.send(protocol.mouth_level(wanted), key="mouth.level")
+            if self._expressive and self._settings_sent:           # lost, too, if it was said while the menu was open
+                self.link.send(protocol.mouth_speed(self.cfg.mouth.scroll_ms), key="mouth.speed")
 
-    def farewell(self) -> None:
-        """Leave a face that nobody will be driving: a dark mouth, still eyes, the mouth's own brightness."""
+    def _apply_settings(self) -> None:
+        """What the faceplate is told once after it is drawn: it forgets all of it when it restarts."""
+        if not self._expressive or self._settings_sent:
+            return
+        self._settings_sent = True
+        self.link.send(protocol.eyes_fade(self.cfg.eyes.fade_ms))
+        self.link.send(protocol.mouth_speed(self.cfg.mouth.scroll_ms))
+        sleep = int(self.cfg.sleep_after)
+        self.link.send(protocol.system_watch(max(SLEEP_LEAST, sleep) if sleep else 0))
+
+    def _scroll_step(self) -> float:
+        return self.cfg.mouth.scroll_ms / 1000.0 if self._expressive else protocol.SCROLL_STEP_SECONDS
+
+    def _drawn_lips(self) -> bool:
+        return self._expressive and bool(self.cfg.mouth.lips)
+
+    def farewell(self, *, going_down: bool = False) -> None:
+        """Leave a face that nobody will be driving: a dark mouth, still eyes, their usual brightness. When the whole
+        computer is going down, a 1.6 faceplate is asked to fall asleep at once, so that it does not look awake."""
+        self._send_level(self._base_level(), self._now())
+        self._glow_level = None
+        if self._expressive:
+            self.link.send(protocol.system_watch(1 if going_down else 0))
+            self.link.send(protocol.eyes_fade(0))
+            self.link.send(protocol.mouth_speed(int(protocol.SCROLL_STEP_SECONDS * 1000)))
         self.link.send("mouth.reset")
         self.link.send("eyes.reset")
         if self._effects:
-            self.link.send(protocol.mouth_level(MOUTH_DAY_LEVEL))
+            # Left by day's standard, except when the computer goes down at night: the sleeping mouth stays dim.
+            dim = going_down and self._night()
+            self.link.send(protocol.mouth_level(int(self.cfg.night.mouth_level) if dim else MOUTH_DAY_LEVEL))
 
     def _send_level(self, level: int, now: float) -> None:
         level = max(1, min(30, int(level)))
@@ -824,7 +896,11 @@ class Director:
             if self._following_sync():
                 # Closed until the sound starts. `mouth.talk` would move the mouth at once.
                 send("mouth.reset")
-                send(protocol.viseme(CLOSED_LIPS))
+                if self._drawn_lips():
+                    self._lips, self._lips_sent = [float(LIPS[CLOSED_LIPS][0]), 0.0], LIPS[CLOSED_LIPS]
+                    send(protocol.mouth_lips(*self._lips_sent))
+                else:
+                    send(protocol.viseme(CLOSED_LIPS))
                 self._shape_sent, self._shape_at = CLOSED_LIPS, 0.0
             else:
                 send("mouth.talk")
@@ -856,7 +932,7 @@ class Director:
             return
         self.link.send("mouth.text=" + chunk)
         item.started = True
-        item.until = now + protocol.scroll_seconds(chunk)
+        item.until = now + protocol.scroll_seconds(chunk, self._scroll_step())
 
     def _animate(self, snap: Snapshot, now: float) -> None:
         self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
@@ -866,6 +942,7 @@ class Director:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)
         self._animate_speech(snap, now)
+        self._animate_glow(now)
         self._animate_pulse(snap, now)
         self._animate_notify(now)
         self._animate_eyes_idle(snap, now)
@@ -902,6 +979,51 @@ class Director:
         return (self.cfg.speech.mouth in ("auto", "sync") and self.sync is not None
                 and bool(getattr(self.sync, "present", lambda: False)()))
 
+    def _voice_level(self) -> Optional[float]:
+        level = getattr(self.sync, "level", None)
+        return level(getattr(self.sync, "lead", 0.0)) if callable(level) else None
+
+    def _animate_glow(self, now: float) -> None:
+        """Eyes that brighten with the voice while it speaks, and go back after."""
+        speaking = bool(self._mouth) and self._mouth[0] == "speak"
+        eyes = self._eyes
+        energy = None
+        if (speaking and eyes is not None and eyes.mode == "open" and self._effects and self.cfg.eyes.speech_glow
+                and getattr(self.link, "fast", False) and eyes.level >= GLOW_MIN_BASE and self.sync is not None):
+            energy = self._voice_level()
+        if energy is None:
+            if self._glow_level is not None and eyes is not None:
+                self._send_level(eyes.level, now)          # as bright as the plan has them
+            self._glow_level, self._glow = None, 0.0
+            return
+        fall = (now - self._glow_tick) / GLOW_FALL_SECONDS
+        self._glow_tick = now
+        self._glow = max(energy, self._glow - max(0.0, min(1.0, fall)))
+        if now < self._glow_pause_until:
+            return
+        level = int(round(eyes.level * (GLOW_FLOOR + (1.0 - GLOW_FLOOR) * self._glow)))
+        shown = eyes.level if self._glow_level is None else self._glow_level
+        if abs(level - shown) >= 2 and now - self._glow_at >= GLOW_MIN_GAP:
+            self._glow_level, self._glow_at = level, now
+            self._send_level(level, now)
+
+    def _animate_lips(self, shape: int, now: float) -> None:
+        """Lips that glide to each shape and open as far as the voice is loud."""
+        if now - self._shape_at < LIPS_MIN_GAP:
+            return
+        width, height = LIPS.get(shape, LIPS[CLOSED_LIPS])
+        energy = self._voice_level() if self.sync is not None else None
+        if height and energy is not None:
+            height = max(1.0, height * (0.45 + 0.55 * min(1.0, energy)))
+        ease = LIPS_CLOSE_EASE if not height else LIPS_EASE
+        self._lips[0] += (width - self._lips[0]) * ease
+        self._lips[1] += (height - self._lips[1]) * ease
+        said = (int(round(self._lips[0] / 2.0)) * 2, int(round(self._lips[1])))
+        self._shape_at = now
+        if said != self._lips_sent:
+            self._lips_sent = said
+            self.link.send(protocol.mouth_lips(*said), key="viseme")
+
     def _animate_speech(self, snap: Snapshot, now: float) -> None:
         if not self._mouth or self._mouth[0] != "speak":
             if self._spoken and self.sync is not None:
@@ -923,7 +1045,12 @@ class Director:
                 shape = CLOSED_LIPS                        # not started yet, or already over
         if shape is None and mode in ("auto", "flap"):
             shape = FLAP[int(now * FLAP_HZ) % len(FLAP)]
-        if shape is None or shape == self._shape_sent or now - self._shape_at < VISEME_MIN_GAP:
+        if shape is None:
+            return
+        if self._drawn_lips():
+            self._animate_lips(shape, now)
+            return
+        if shape == self._shape_sent or now - self._shape_at < VISEME_MIN_GAP:
             return
         self._shape_sent, self._shape_at = shape, now
         self.link.send(protocol.viseme(shape), key="viseme")
@@ -982,6 +1109,8 @@ class Director:
         if now < self._next_blink or self._unlook is not None:
             return
         self.link.send(protocol.eyes_anim("blink", "b"))
+        if not self._expressive:
+            self._glow_pause_until = now + GLOW_BLINK_PAUSE
         if not self._double_blink and self._rng.random() < DOUBLE_BLINK_SHARE:
             self._double_blink = True
             self._next_blink = now + DOUBLE_BLINK_GAP

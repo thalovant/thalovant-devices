@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep this board on a good Wi-Fi connection
+After=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/net-keeper
+TimeoutStartSec=300

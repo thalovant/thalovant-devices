@@ -46,6 +46,10 @@ public:
 	// Takes over the String's buffer when the text is long: there is no memory for a second copy of it.
 	void write(String &value);
 	void setLevel(long level);	// the LEDs' brightness, 1 to 16 (16 is how it starts)
+	void setSpeed(long ms);		// how long a scrolling text takes to move one LED (150 at start)
+	// Lips `width` LEDs wide (2 to 32) and `height` rows open (0, closed, to 6), in the middle. Like a viseme,
+	// not drawn over a text or a picture.
+	void lips(long width, long height);
 	State getState() const { return state; }
 
 	MycroftHT1632 ht1632;
@@ -57,6 +61,7 @@ private:
 	String 			textBuf;
 	char 			buffer[16];
 	int 			textWd, textIdx, plates;
+	uint16_t		textStep = 150;
 	unsigned long 		nextTime;
 	State 			lastState;
 

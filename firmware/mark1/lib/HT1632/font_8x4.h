@@ -11,7 +11,8 @@
 #define FONT_8X4_STEP_GLYPH 10
 // Number of bytes per glyph
 
-const PROGMEM char FONT_8X4[] = {
+// One copy for the whole program (every file that includes this had its own): the fonts are the largest things here.
+extern __attribute__((weak)) const char FONT_8X4[] PROGMEM = {
         0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000,  // SPACE
         0b0111, 0b0001, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000,  // !
         0b0011, 0b0000, 0b0000, 0b0000, 0b0011, 0b0000, 0b0000, 0b0000, 0b0000, 0b0000,  // "
@@ -85,7 +86,7 @@ const PROGMEM char FONT_8X4[] = {
         0b0000, 0b0001, 0b0000, 0b0001, 0b0000, 0b0001, 0b0000, 0b0000, 0b0000, 0b0000 // _
 };
 
-const char FONT_8X4_WIDTH[] = {
+extern __attribute__((weak)) const char FONT_8X4_WIDTH[] = {
         1, 1, 3, 5, 4, 5, 4, 1,
         2, 2, 3, 5, 2, 3, 1, 4,
         4, 3, 4, 4, 4, 4, 4, 4,

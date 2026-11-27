@@ -44,6 +44,9 @@ void MycroftEyes::updateAnimation() {
 	case PULSE:
 		drawEffect();
 		break;
+	case FADE:
+		drawFade();
+		break;
 	case TIMEDSPIN:
                 if (millis() > endTime) {
 			this->off();
@@ -142,12 +145,46 @@ void MycroftEyes::fill(uint8_t pixel) {
 }
 
 void MycroftEyes::updateColor(uint8_t r, uint8_t g, uint8_t b) {
-	color = neoPixel.Color(r, g, b);
-	if (inEffect()) {
+	uint32_t wanted = neoPixel.Color(r, g, b);
+	uint32_t shown = currentAnim == FADE ? fadeShown : color;
+	bool fades = fadeTime && currentState == OPEN && !isQueued && (currentAnim == NONE || currentAnim == FADE);
+
+	color = wanted;
+	if (fades && wanted != shown) {
+		fadeFrom = fadeShown = shown;
+		effectStart = millis();
+		currentAnim = FADE;
+		return;
+	}
+	if (inEffect() || currentAnim == FADE) {
 		currentAnim = NONE;
 		currentState = OPEN;
 	}
 	this->on();
+}
+
+void MycroftEyes::setFade(long ms) {
+	fadeTime = (uint16_t) constrain(ms, 0L, 2000L);
+}
+
+void MycroftEyes::drawFade() {
+	unsigned long now = millis(), t = now - effectStart;
+
+	if (t >= fadeTime) {
+		currentAnim = NONE;
+		this->on();
+		return;
+	}
+	if (now - lastDraw < 20)		// fifty steps a second are smooth, and leave the serial port alone
+		return;
+	uint16_t share = (uint16_t) ((t << 8) / fadeTime);
+	uint32_t mixed = 0;
+	for (int8_t shift = 16; shift >= 0; shift -= 8) {
+		long a = (fadeFrom >> shift) & 0xFF, b = (color >> shift) & 0xFF;
+		mixed |= (uint32_t) (a + (((b - a) * share) >> 8)) << shift;
+	}
+	fadeShown = mixed;
+	this->set(mixed);
 }
 
 void MycroftEyes::startEffect(Animation effect, uint32_t colour, long ms) {
@@ -203,6 +240,10 @@ void MycroftEyes::updateBrightness(uint8_t level) {
 	if (inEffect()) {
 		effectStep = 0xFF;	// draw it again at the new brightness
 		drawEffect();
+	} else if (currentAnim == FADE) {
+		this->set(fadeShown);	// the fade goes on at the new brightness
+	} else if (currentAnim != NONE || currentState != OPEN) {
+		neoPixel.show();	// a volume bar, a squint, a blink: the same picture at the new brightness
 	} else {
 		this->on();
 	}

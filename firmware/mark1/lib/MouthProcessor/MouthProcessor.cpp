@@ -24,7 +24,13 @@ MouthProcessor::MouthProcessor()
 void MouthProcessor::process(String& cmd) {
 	MycroftMouth&	mouth = MycroftMouth::instance();
 
-	if (cmd.startsWith("level=")) {
+	if (cmd.startsWith("lips=")) {
+		int comma = cmd.indexOf(',');
+		if (comma > 5)
+			mouth.lips(atol(cmd.c_str() + 5), atol(cmd.c_str() + comma + 1));
+	} else if (cmd.startsWith("speed=")) {
+		mouth.setSpeed(atol(cmd.c_str() + 6));
+	} else if (cmd.startsWith("level=")) {
 		mouth.setLevel(cmd.substring(6).toInt());
 	} else if (cmd.startsWith("reset")) {
 		mouth.reset();

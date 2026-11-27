@@ -1,0 +1,10 @@
+[Unit]
+Description=Look at the Wi-Fi connection every ten minutes
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=10min
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target
