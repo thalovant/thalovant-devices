@@ -46,3 +46,14 @@ jobs:
         with:
           name: deb
           path: dist/*.deb
+  firmware:
+    # The Mark 1 faceplate firmware: built with the pinned tools, then run on a simulated chip.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: firmware/mark1/build.sh "$RUNNER_TEMP/mark1"
+      - run: python3 firmware/mark1/sim/test_firmware.py "$RUNNER_TEMP/mark1"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mark1-firmware
+          path: ${{ runner.temp }}/mark1/firmware.hex

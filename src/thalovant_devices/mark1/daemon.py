@@ -96,7 +96,8 @@ class Mark1Service:
         self.events: "queue.Queue" = queue.Queue()
         self.commands: "queue.Queue" = queue.Queue()
         opener = opener or (lambda: open_serial(cfg.port, cfg.rate))
-        self.link = FaceplateLink(opener, self.events)
+        self.link = FaceplateLink(opener, self.events, base_rate=cfg.rate,
+                                  allow_fast=cfg.fast_link and cfg.rate == protocol.BAUD)
         first_state_path = Path(state_path() if callable(state_path) else state_path)
         sync_path = Path(cfg.speech.sync_file) if cfg.speech.sync_file else speechsync.default_path(first_state_path.parent)
         self.director = Director(cfg, self.link, self.actions,
@@ -150,8 +151,8 @@ class Mark1Service:
         try:
             run_loop(self.reader, self.tick, interval=self.interval, stopper=stopper)
         finally:
-            # Leave the mouth dark: an alarm's label or a clock must not stay lit on a face nobody is driving.
-            self.link.send("mouth.reset")
+            # An alarm's label, a clock or a flashing eye must not stay on a face nobody is driving.
+            self.director.farewell()
             time.sleep(0.3)
             self.link.stop()
             self.actions.close()
@@ -177,7 +178,8 @@ class Mark1Service:
         name = command.get("cmd")
         d = self.director
         if name == "status":
-            return {"ok": True, **d.status(), "muted": self.mute.off, "writes": self.link.writes, "reconnects": self.link.reconnects}
+            return {"ok": True, **d.status(), "muted": self.mute.off, "writes": self.link.writes, "reconnects": self.link.reconnects,
+                    "resends": self.link.resends, "fallbacks": self.link.fallbacks}
         if name == "text":
             ok = d.offer_text(str(command.get("text", "")), source="tool", now=now, repeat=1)
             return {"ok": ok}

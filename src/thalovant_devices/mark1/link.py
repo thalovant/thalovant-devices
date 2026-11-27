@@ -10,6 +10,15 @@ It also keeps the writer from doing what a naive one does: send lines faster tha
 can hear them. Each line waits `protocol.settle_seconds` after it. A line sent with a `key`
 replaces an earlier line with the same key that has not gone yet, so a flood of mouth shapes or
 brightness steps costs the wire only the latest.
+
+With our firmware (1.5, `firmware/mark1`) the line is faster and nothing is guessed: the faceplate stops
+echoing, moves to 19200 baud and answers each command with `ok <characters taken>` when it has done it. A
+command with no answer, or the wrong count, is sent again; one given up on has the scene drawn again. A faceplate
+that stays silent (it restarted, say) is taken back to 9600, drawn again and moved up once more. The faceplate goes
+back to 9600 by itself after 15 quiet seconds, so this program pings it, and puts it back when it stops.
+
+What is sent at a rate the other side is not on arrives as rubbish with no end of line, and sticks to the front of
+the next line heard properly. So a question after a change of rate is preceded by an empty line.
 """
 
 from __future__ import annotations
@@ -38,6 +47,22 @@ SILENT_REPORT_EVERY = 300.0
 STABLE_AFTER = 10.0
 #: The longest a write may block: a faceplate that has stopped listening must not hold the writer.
 WRITE_TIMEOUT = 2.0
+#: Our firmware's line: how long an answer may take, and how often a quiet line is spoken to (the faceplate gives
+#: up on the fast line after 15 seconds).
+ACK_TIMEOUT = 0.5
+FAST_PING = 4.0
+#: How long the faceplate takes to give up on the fast line by itself.
+REVERT_SECONDS = 16.0
+#: After a move to the fast line failed, the next is not tried before this.
+UPGRADE_RETRY = 60.0
+#: While the firmware has a fast line and the link is on the slow one, it is tried again this often.
+UPGRADE_CHECK = 20.0
+#: Two falls from the fast line within this long keep it at the usual rate for as long again.
+FLAPPING_SECONDS = 300.0
+#: How long a question at the start waits for anything at all.
+PROBE_SECONDS = 0.7
+#: How long after an empty line the faceplate has dealt with it (and answered whatever rubbish it ended).
+CLEAR_SECONDS = 0.15
 
 Opener = Callable[[], Any]
 
@@ -47,7 +72,10 @@ class FaceplateLink:
 
     def __init__(self, opener: Opener, events: "queue.Queue[Tuple[str, protocol.Event]]", *,
                  monotonic: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], None] = time.sleep) -> None:
+                 sleep: Callable[[float], None] = time.sleep,
+                 allow_fast: bool = False, base_rate: int = protocol.BAUD,
+                 ack_timeout: float = ACK_TIMEOUT, probe_seconds: float = PROBE_SECONDS,
+                 revert_seconds: float = REVERT_SECONDS) -> None:
         self._opener = opener
         self.events = events
         self._mono = monotonic
@@ -69,6 +97,26 @@ class FaceplateLink:
         self.sent: List[str] = []
         self.writes = 0
         self.reconnects = 0
+        # our firmware's faster line
+        self.allow_fast = bool(allow_fast)
+        self.base_rate = int(base_rate)
+        self.ack_timeout = float(ack_timeout)
+        self.probe_seconds = float(probe_seconds)
+        self.revert_seconds = float(revert_seconds)
+        self.fast = False
+        #: Commands sent again because no right answer came, and falls back to 9600.
+        self.resends = 0
+        self.fallbacks = 0
+        self._acks: "queue.Queue[int]" = queue.Queue()
+        self._heard = threading.Event()              # any line at all
+        self._want_probe = False
+        self._want_fast = False
+        self._fast_not_before = 0.0
+        self._last_write = 0.0
+        self._fell_at: Optional[float] = None
+        self._upgrade_tried = 0.0
+        self._redraw_when_fast = False             # lines may have been lost: draw again once the link is good
+        self._stale_input = threading.Event()      # what the reader holds belongs to another rate
 
     # -- life -----------------------------------------------------------------------------------
 
@@ -80,11 +128,13 @@ class FaceplateLink:
         self._stop.set()
         with self._cv:
             self._cv.notify_all()
+        # The writer first: it puts a faceplate on the fast line back before the port closes.
+        if self._writer.is_alive() and self._writer is not threading.current_thread():
+            self._writer.join(2.0)
         port, self._port = self._port, None
         self._close(port)
-        for thread in (self._reader, self._writer):
-            if thread.is_alive() and thread is not threading.current_thread():
-                thread.join(2.0)
+        if self._reader.is_alive() and self._reader is not threading.current_thread():
+            self._reader.join(2.0)
 
     @property
     def connected(self) -> bool:
@@ -106,9 +156,11 @@ class FaceplateLink:
             self._cv.notify()
 
     def drop_pending(self, prefix: str = "") -> int:
-        """Forget lines not yet sent (all, or those starting with `prefix`)."""
+        """Forget lines not yet sent (all, or those starting with `prefix`; a brightness is not part of a picture
+        and stays)."""
         with self._cv:
-            kept = [item for item in self._pending if not item[1].startswith(prefix)] if prefix else []
+            kept = [item for item in self._pending
+                    if not item[1].startswith(prefix) or item[1].startswith("mouth.level=")] if prefix else []
             dropped = len(self._pending) - len(kept)
             self._pending = kept
             return dropped
@@ -122,6 +174,7 @@ class FaceplateLink:
     def _write_loop(self) -> None:
         try:
             self._write_forever()
+            self._leave_fast_line()
         except Exception:  # noqa: BLE001
             log.exception("the writer failed; the link is stopped")
             self._connected.clear()
@@ -129,7 +182,7 @@ class FaceplateLink:
     def _write_forever(self) -> None:
         while not self._stop.is_set():
             with self._cv:
-                while not self._pending and not self._stop.is_set():
+                while not (self._pending or self._want_probe or self._want_fast or self._stop.is_set()):
                     self._cv.wait(1.0)
                     self._idle_checks()
                 if self._stop.is_set():
@@ -138,27 +191,166 @@ class FaceplateLink:
                     # Nothing can be sent until the reader has the port open; keep the lines.
                     self._cv.wait(0.2)
                     continue
-                _key, line, extra = self._pending.pop(0)
+                probe, upgrade = self._want_probe, self._want_fast
+                self._want_probe = False
+                if not probe:
+                    self._want_fast = False
+                item = None if probe or upgrade else self._pending.pop(0)
             port = self._port
             if port is None:
                 continue
             try:
-                port.write((line + "\n").encode("ascii", errors="replace"))
-                self.writes += 1
-                self.sent.append(line)
-                log.debug("sent %s", line)
-                del self.sent[:-200]
+                if probe:
+                    self._probe(port)
+                elif upgrade:
+                    self._go_fast(port)
+                elif self.fast:
+                    self._write_answered(port, item[1])
+                else:
+                    self._put(port, item[1])
+                    self._sleep(protocol.settle_seconds(item[1]) + item[2])
             except Exception as error:  # noqa: BLE001 - serial.SerialException, OSError, a closed socket
                 log.warning("write failed (%s): %s", type(error).__name__, error)
                 self._drop_port(port)
-                continue
-            self._sleep(protocol.settle_seconds(line) + extra)
+
+    def _put(self, port: Any, line: str) -> None:
+        port.write((line + "\n").encode("ascii", errors="replace"))
+        self.writes += 1
+        self.sent.append(line)
+        log.debug("sent %s", line)
+        del self.sent[:-200]
+        self._last_write = self._mono()
+
+    # -- our firmware's faster line (all from the writer's thread) --------------------------------
+
+    def _answered(self, port: Any, line: str, timeout: Optional[float] = None) -> bool:
+        """Send `line` and wait for the faceplate to say it took all of it."""
+        while not self._acks.empty():
+            self._acks.get_nowait()
+        self._put(port, line)
+        end = time.monotonic() + (self.ack_timeout if timeout is None else timeout)
+        while True:
+            left = end - time.monotonic()
+            if left <= 0:
+                return False
+            try:
+                if self._acks.get(timeout=left) == len(line):
+                    return True
+            except queue.Empty:
+                return False
+
+    def _clear_line(self, port: Any) -> None:
+        """End whatever rubbish waits in the faceplate's line, and let its answer to that go by."""
+        port.write(b"\n")
+        self._stop.wait(CLEAR_SECONDS)
+
+    def _set_rate(self, port: Any, rate: int) -> None:
+        port.baudrate = rate
+        self._stale_input.set()
+        getattr(port, "reset_input_buffer", lambda: None)()
+
+    def _heard_after(self, port: Any, line: str) -> bool:
+        """Send `line` and wait for any line back."""
+        self._clear_line(port)
+        self._heard.clear()
+        self._put(port, line)
+        return self._heard.wait(self.probe_seconds)
+
+    def _probe(self, port: Any) -> None:
+        """A port just opened. A faceplate left on the fast line (this program was killed, say) is found there."""
+        if not self.allow_fast or self._heard_after(port, "system.version"):
+            return                                       # it answers at the usual rate, or there is nothing to try
+        self._set_rate(port, protocol.FAST_BAUD)
+        self._clear_line(port)                           # the question at the usual rate is rubbish to it
+        if self._answered(port, "system.ping"):
+            self.fast = True
+            self._answered(port, "system.version")        # the owner hears which firmware this is
+            log.info("the faceplate was still on the fast line")
+        else:
+            self._set_rate(port, self.base_rate)
+
+    def _go_fast(self, port: Any) -> None:
+        if self.fast or not self.allow_fast:
+            return
+        self._upgrade_tried = self._mono()
+        if self._answered(port, "system.echo=0"):
+            if self._answered(port, "system.baud=%d" % protocol.FAST_BAUD):
+                self._set_rate(port, protocol.FAST_BAUD)
+                if self._answered(port, "system.ping"):
+                    self.fast = True
+                    log.info("the faceplate is on the fast line (%d baud)", protocol.FAST_BAUD)
+                    if self._redraw_when_fast:
+                        self._redraw_when_fast = False
+                        self.events.put(("redraw", protocol.Event("redraw")))
+                    return
+            # It may have moved without us hearing: find it again.
+            self._fast_not_before = self._mono() + UPGRADE_RETRY
+            self._fall_back(port)
+            return
+        log.warning("the faceplate did not take the fast line; staying at %d baud", self.base_rate)
+        self._fast_not_before = self._mono() + UPGRADE_RETRY
+        self._redraw_when_fast = True
+
+    def _write_answered(self, port: Any, line: str) -> None:
+        if self._answered(port, line):
+            return
+        self.resends += 1
+        if self._answered(port, line):
+            # The first try's answer may still be on its way: it must not be taken for the next command's.
+            self._stop.wait(CLEAR_SECONDS)
+        elif self._answered(port, "system.ping"):
+            self.events.put(("redraw", protocol.Event("redraw")))        # that command is lost: say it all again
+        else:
+            self._fall_back(port)
+
+    def _fall_back(self, port: Any) -> None:
+        """The fast line has gone quiet: back to the usual rate, and draw everything again."""
+        self.fallbacks += 1
+        now = self._mono()
+        if self._fell_at is not None and now - self._fell_at < FLAPPING_SECONDS:
+            self._fast_not_before = now + FLAPPING_SECONDS        # twice in a short while: leave it be for a time
+        self._fell_at = now
+        self.fast = False
+        self._redraw_when_fast = False                   # `connect` below draws everything
+        self._set_rate(port, self.base_rate)
+        self.drop_pending()
+        log.warning("the faceplate stopped answering on the fast line; going back to %d baud", self.base_rate)
+        if not self._heard_after(port, "system.version"):
+            # Still on the fast line and deaf to us, or gone: it gives the line up by itself.
+            if self._stop.wait(self.revert_seconds):
+                return
+        self.drop_pending()
+        self.events.put(("connect", protocol.Event("connect")))        # the owner draws everything again
+
+    def _leave_fast_line(self) -> None:
+        port = self._port
+        if not self.fast or port is None:
+            return
+        try:
+            self._put(port, "system.baud=%d" % self.base_rate)
+            getattr(port, "flush", lambda: None)()
+            self._sleep(0.1)
+            port.baudrate = self.base_rate
+            self._clear_line(port) if not self._stop.is_set() else port.write(b"\n")
+            self._sleep(0.1)
+            self._put(port, "system.echo=1")
+            getattr(port, "flush", lambda: None)()
+        except Exception as error:  # noqa: BLE001 - it gives the line up by itself soon
+            log.debug("could not put the faceplate back on the usual line: %s", error)
+        self.fast = False
 
     def _idle_checks(self) -> None:
         """Called with the lock held while the writer has nothing to do: is the faceplate still there?"""
         if not self._connected.is_set():
             return
         now = self._mono()
+        if self.fast:
+            if now - self._last_write >= FAST_PING:
+                self._pending.append((None, "system.ping", 0.0))
+            return
+        if (self.allow_fast and protocol.has_fast_link(self.firmware) and now >= self._fast_not_before
+                and now - self._upgrade_tried >= UPGRADE_CHECK):
+            self._want_fast = True                       # the faceplate went back by itself: up again
         quiet = now - self.last_rx
         if quiet > PING_AFTER and now - self._last_ping > PING_AFTER:
             self._last_ping = now
@@ -207,6 +399,8 @@ class FaceplateLink:
                 self._port = port
                 self.reconnects += 1
                 self.drop_pending()          # whatever was waiting was for a faceplate that has since forgotten it
+                self.fast = False
+                self._want_probe, self._want_fast = True, False
                 self._connected.set()
                 log.info("the faceplate's serial port is open")
                 self.events.put(("connect", protocol.Event("connect")))
@@ -235,15 +429,29 @@ class FaceplateLink:
                 continue
             attempt = 0
             self.last_rx = self._mono()
+            if self._stale_input.is_set():
+                self._stale_input.clear()
+                buffer = b""
             lines, buffer = protocol.split_lines(buffer + data)
             if len(buffer) > 1024:
                 buffer = b""          # garbage with no end: the Arduino was mid-boot, or the baud rate is wrong
             for text in lines:
                 event = self._parser.parse(text)
-                if event.kind == protocol.BOOT:
+                if event.kind != protocol.OTHER:
+                    self._heard.set()
+                if event.kind == protocol.ACK:
+                    self._acks.put(int(event.value))
+                    continue
+                if event.kind in (protocol.BOOT, protocol.VERSION):
                     self.firmware = event.value
-                elif event.kind == protocol.VERSION:
-                    self.firmware = event.value
+                    if event.kind == protocol.BOOT and self.fast:
+                        self.fast = False                      # it has restarted: at the usual rate again
+                        self._set_rate(port, self.base_rate)
+                    if (self.allow_fast and not self.fast and protocol.has_fast_link(event.value)
+                            and self._mono() >= self._fast_not_before):
+                        with self._cv:
+                            self._want_fast = True
+                            self._cv.notify_all()
                 if event.kind not in (protocol.ECHO, protocol.OTHER):
                     self.events.put((event.kind, event))
                     if event.kind == protocol.BOOT:

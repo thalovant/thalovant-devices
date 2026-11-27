@@ -133,6 +133,98 @@ class StatesTests(unittest.TestCase):
 
 
 @needs_firmware
+class NewFirmwareTests(unittest.TestCase):
+    """Firmware 1.5 moves the eyes itself; the director only says what, once."""
+
+    def bench(self, **mark1):
+        b = Bench(mark1=mark1)
+        b.director.handle("version", d.protocol.Event(d.protocol.VERSION, "1.5.0"), b.t)
+        b.advance(2.5, b.snap("listening"))
+        return b
+
+    def eyes(self, b, since):
+        return [l for l in b.link.sent[since:] if l.startswith(("eyes.color", "eyes.flash", "eyes.pulse"))]
+
+    def test_a_waiting_notification_is_one_flash_command_and_ends_with_a_colour(self):
+        b = self.bench()
+        since = len(b.link.sent)
+        note = {"id": "n", "read": False}
+        b.advance(6.0, b.snap("listening", notifications={"count": 1, "unread": 1, "items": [note]}))
+        self.assertEqual(self.eyes(b, since), ["eyes.flash=%d,600" % pack(d.YELLOW)])
+        since = len(b.link.sent)
+        b.advance(1.0, b.snap("listening", notifications={"count": 1, "unread": 0, "items": [dict(note, read=True)]}))
+        self.assertEqual(self.eyes(b, since), ["eyes.color=%d" % BRAND])
+
+    def test_a_ringing_alarm_is_one_pulse_command_and_a_colour_after_even_the_same_one(self):
+        b = self.bench()
+        since = len(b.link.sent)
+        ringing = {"ringing": {"id": "a", "kind": "alarm", "label": "", "state": "ringing"}, "next": None, "paused": False}
+        b.advance(4.0, b.snap("listening", alarms=ringing))
+        self.assertEqual(self.eyes(b, since), ["eyes.pulse=%d,1100" % pack(d.AMBER)])
+        self.assertEqual([l for l in b.link.sent[since:] if l.startswith("eyes.level")], [])
+        since = len(b.link.sent)
+        offline = {"connected": False, "host": "h", "name": None, "changed": None, "error": "x"}
+        b.advance(1.0, b.snap("listening", hub=offline))
+        self.assertEqual(self.eyes(b, since), ["eyes.color=%d" % pack(d.AMBER)])
+
+    def test_the_mouth_is_dimmed_at_night_and_told_again_after_the_menu(self):
+        b = self.bench()
+        self.assertEqual([l for l in b.link.sent if l.startswith("mouth.level")][-1], "mouth.level=16")
+        b.local = datetime(2026, 11, 22, 23, 30)
+        since = len(b.link.sent)
+        b.advance(2.0)
+        self.assertEqual([l for l in b.link.sent[since:] if l.startswith("mouth.level")], ["mouth.level=3"])
+        since = len(b.link.sent)
+        b.director.handle(d.protocol.MENU, d.protocol.Event(d.protocol.MENU, "demo"), b.t)
+        b.advance(30.0)
+        self.assertIn("mouth.level=3", b.link.sent[since:])
+
+    def test_a_glance_under_way_does_not_end_the_flash_or_the_pulse(self):
+        note = {"count": 1, "unread": 1, "items": [{"id": "n", "read": False}]}
+        alarm = {"ringing": {"id": "a", "kind": "alarm", "label": "", "state": "ringing"}, "next": None, "paused": False}
+        for extra in (dict(notifications=note), dict(alarms=alarm)):
+            b = self.bench()
+            b.director._next_glance = b.t
+            b.advance(0.3, b.snap("listening"))
+            self.assertIsNotNone(b.director._unlook)
+            since = len(b.link.sent)
+            b.advance(6.0, b.snap("listening", **extra))
+            eyes = [l for l in b.link.sent[since:] if l.startswith("eyes.") and not l.startswith("eyes.level")]
+            self.assertTrue(eyes[-1].startswith(("eyes.flash", "eyes.pulse")), eyes)
+
+    def test_the_mouths_brightness_is_said_again_now_and_then(self):
+        b = self.bench()
+        b.local = datetime(2026, 11, 22, 23, 30)
+        b.advance(2.0)
+        since = len(b.link.sent)
+        # The menu's brightness setting moves the mouth too and says only numbers.
+        b.director.handle(d.protocol.BRIGHTNESS, d.protocol.Event(d.protocol.BRIGHTNESS, "12"), b.t)
+        b.advance(d.MOUTH_LEVEL_EVERY + 1)
+        self.assertIn("mouth.level=3", b.link.sent[since:])
+
+    def test_a_redraw_asked_by_the_link_draws_everything_again(self):
+        b = self.bench()
+        since = len(b.link.sent)
+        b.director.handle("redraw", d.protocol.Event("redraw"), b.t)
+        b.advance(1.0)
+        again = b.link.sent[since:]
+        self.assertTrue(any(l.startswith("eyes.color") for l in again) and any(l.startswith("mouth.level") for l in again), again)
+
+    def test_leaving_stops_the_faceplates_own_movements(self):
+        b = self.bench()
+        b.advance(1.0, b.snap("listening", notifications={"count": 1, "unread": 1, "items": [{"id": "n", "read": False}]}))
+        since = len(b.link.sent)
+        b.director.farewell()
+        self.assertEqual(b.link.sent[since:], ["mouth.reset", "eyes.reset", "mouth.level=16"])
+
+    def test_stock_firmware_is_sent_none_of_it(self):
+        b = Bench()
+        b.advance(2.5, b.snap("listening"))
+        b.advance(3.0, b.snap("listening", notifications={"count": 1, "unread": 1, "items": [{"id": "n", "read": False}]}))
+        self.assertEqual([l for l in b.link.sent if l.startswith(("eyes.flash", "eyes.pulse", "mouth.level"))], [])
+
+
+@needs_firmware
 class ClockTests(unittest.TestCase):
     def test_idle_clock_shows_the_time_and_follows_the_minute(self):
         b = Bench(mark1={"mouth": {"idle": "clock"}})

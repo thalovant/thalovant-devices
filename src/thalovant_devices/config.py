@@ -132,6 +132,8 @@ SCHEMA: Dict[str, Any] = {
         "enabled": Field("str", "auto", choices=("auto", "true", "false")),
         "port": Field("str", "/dev/ttyAMA0"),
         "rate": Field("int", 9600, lo=1200, hi=115200),
+        # With firmware 1.5 (firmware/mark1): move to its faster, answered line. Older firmware never is.
+        "fast_link": Field("bool", True),
         # The Arduino's reset line is on the Pi's GPIO 4 (header pin 7). Left unset, a faceplate
         # that stops answering is only reported, never reset.
         "reset_gpio": Field("int", None, lo=0, hi=57, nullable=True),
@@ -165,6 +167,8 @@ SCHEMA: Dict[str, Any] = {
             "start": Field("clock", "22:00"),
             "end": Field("clock", "06:00"),
             "eyes_level": Field("int", 4, lo=1, hi=30),
+            # The mouth's brightness at night, 1 to 16 (firmware 1.5; by day it is 16).
+            "mouth_level": Field("int", 3, lo=1, hi=16),
             # Whether an idle clock stays lit at night.
             "clock": Field("bool", False),
         },

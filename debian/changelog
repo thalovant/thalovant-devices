@@ -1,3 +1,17 @@
+thalovant-devices (0.9.0) unstable; urgency=medium
+
+  * Mark 1 faceplate firmware 1.5.0, now kept in firmware/mark1: a faster line
+    (19200) with an answer for every command, far more room in its 2 KB of
+    memory (heap and stack came within 15 bytes before), eyes drawn twice a second at rest instead
+    of 560 times and all at once, blinking and breathing colours run by the
+    faceplate, mouth brightness, a watchdog, and a picture command that could
+    write past its buffer.
+  * With that firmware the daemon uses the faster line (mark1.fast_link), lets
+    the faceplate run the notification blink and the alarm pulse, and dims the
+    mouth at night (mark1.night.mouth_level). Older firmware is driven as before.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:35:00 +0000
+
 thalovant-devices (0.8.2) unstable; urgency=medium
 
   * An upgrade restarts the daemons that were running. It stopped them and left

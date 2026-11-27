@@ -6,6 +6,9 @@ What `thalovant-devices` relies on, and where it differs from the protocol notes
 against its port, [ovos-virtual-mark1](https://github.com/OscillateLabsLLC/ovos-virtual-mark1). None of it was
 observed on an Arduino.
 
+This is about the **stock** firmware. Ours (1.5, [firmware/mark1](../firmware/mark1/README.md)) adds commands and a
+faster line, and the daemon falls back to what follows with anything older.
+
 ## Where the notes are wrong
 
 * **`eyes.spin=0` does not spin for ever.** `eyes.spin=N` is a *timed* spin: after N milliseconds it ends and
