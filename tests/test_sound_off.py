@@ -536,6 +536,30 @@ class Mark1Tests(unittest.TestCase):
         self.assertEqual(b.eye_colours(), {pack(d.BRAND)})
         self.assertEqual(lit(b.mouth()), 0)
 
+    def test_the_bar_stays_a_bar_when_the_knob_crosses_zero(self):
+        # The knob shows its bar at once; the colour follows when the satellite writes the new volume. A new colour
+        # lights all 24 LEDs, so the bar has to be said again.
+        brand, purple = pack(d.BRAND), PURPLE
+        for version in ("1.4.2", "1.6.0"):
+            for before, turn, after, old_colour, new_colour in (
+                    (volume(10), protocol.VOLUME_DOWN, KNOB_AT_ZERO, brand, purple),
+                    (KNOB_AT_ZERO, protocol.VOLUME_UP, volume(10), purple, brand)):
+                b = self.bench()
+                b.director.handle("boot", protocol.Event(protocol.BOOT, version), b.t)
+                b.advance(2.5, b.snap("listening", volume=dict(before)))
+                b.director.handle(turn, None, b.t)
+                b.advance(0.3)                                      # the satellite has not written yet
+                bar = [pixel != 0 for pixel in b.arduino.eyes.pixels]
+                self.assertTrue(0 < sum(bar) < 24, sum(bar))
+                self.assertEqual(b.eye_colours(), {0, old_colour})
+                caught_up = b.snap("listening", volume=dict(after))
+                for _ in range(20):                                 # for as long as the bar is up
+                    b.advance(0.05, caught_up)
+                    self.assertEqual([pixel != 0 for pixel in b.arduino.eyes.pixels], bar, (version, turn))
+                    self.assertEqual(b.eye_colours(), {0, new_colour}, (version, turn))
+                b.advance(3.0, caught_up)                           # and then the whole eyes, in that colour
+                self.assertEqual(b.eye_colours(), {new_colour})
+
     def test_hearing_and_thinking_look_as_usual(self):
         b = self.bench()
         self.run_off(b)

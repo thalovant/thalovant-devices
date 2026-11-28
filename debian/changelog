@@ -10,6 +10,8 @@ thalovant-devices (0.13.0) unstable; urgency=medium
     it, a notification blinks with purple between, and eyes whose mouth is busy
     take turns with purple.  Night dimming applies to it but never makes it
     dark.  The faceplate's firmware is unchanged.
+  * Mark 1: the volume bar stays a bar when the eyes change colour under it
+    (all 24 LEDs lit when the knob crossed zero).
 
  -- Thalovant <gaetan.trellu@gmail.com>  Sat, 28 Nov 2026 08:45:00 -0500
 

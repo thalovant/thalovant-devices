@@ -1064,7 +1064,10 @@ class Director:
         if prev is None or prev.level != plan.level:
             self._send_level(plan.level, now)
         before = prev.mode if prev else None
-        if plan.mode != before or (plan.mode == "volume" and prev is not None and prev.volume != plan.volume):
+        # A new colour lights every LED, bar or not: the bar is then said again even when its height has not moved
+        # (the knob crossing zero changes the colour a moment after the bar is up).
+        if plan.mode != before or (plan.mode == "volume" and prev is not None
+                                   and (prev.volume != plan.volume or prev.color != plan.color)):
             if plan.mode == "spin":
                 send(protocol.eyes_spin())
             elif plan.mode == "narrow":
