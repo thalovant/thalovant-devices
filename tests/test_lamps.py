@@ -410,7 +410,8 @@ class SignalTests(unittest.TestCase):
         self.assertEqual(self.tick(service, 2.1, volume=volume(80, True))[1], indicator.VOLUME_SILENT)
         for percent in (1, 5, 10):                                  # still plain to see at the quiet settings
             self.assertGreater(indicator.duty(indicator.volume_brightness(percent)) * 192, 15, percent)
-        self.assertEqual(self.tick(service, 2.1 + indicator.VOLUME_SECONDS + 0.1, volume=volume(80, True))[0], indicator.OFF)
+        self.assertEqual(self.tick(service, 2.1 + indicator.VOLUME_SECONDS + 0.1, volume=volume(80, True))[0],
+                         indicator.SOUND_OFF)                       # muted: the lamp goes on saying so
         self.assertEqual(self.tick(service, 9.0, "hearing", volume=volume(30))[0], indicator.LISTEN)
 
     def test_a_running_timer_blinks_every_five_seconds_then_every_second(self):

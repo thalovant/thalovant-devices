@@ -64,6 +64,7 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](docs/mark1.md#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 | muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
+| **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
 
 Besides the states:
 
@@ -79,6 +80,7 @@ Besides the states:
   [alarms and timers](docs/mark1.md#alarms-and-timers).
 * **The volume.** Turning the knob steps the satellite's volume; the eyes show it as bars (0 to 11, "it goes to 11"),
   also when the app or a spoken "louder" changes it.
+* **Sound off.** A speaker that is muted or at zero says so for as long as it is: [sound off](docs/mark1.md#sound-off).
 * **The knob and button.** A press is the satellite's big button: it stops a ringing alarm, cuts a reply, or
   starts a turn. With [our firmware](firmware/mark1/README.md), holding it for three seconds mutes or unmutes the
   microphone, and for seven seconds opens the faceplate's own menu (the stock firmware opens the menu after two).
@@ -123,7 +125,9 @@ led:
 The lamp is lit from the wake word to the end of the turn: steady while it hears you, a quick pulse while it thinks,
 moving with the voice while it speaks, then a short fade. With `extras` (on by default) it also signals a ringing alarm,
 a running timer, a waiting notification, a failed request, a new volume, a hub out of reach and the start-up. Holding the
-button mutes the microphone. The colours and timings: [docs/aiy-and-led.md](docs/aiy-and-led.md).
+button mutes the microphone. While the sound is off (volume muted or zero) the lamp that would be dark keeps a steady dim
+light, purple on the Bonnet, and the other signals blink over it. The colours and timings:
+[docs/aiy-and-led.md](docs/aiy-and-led.md).
 
 ## Coming from the OVOS plugins
 

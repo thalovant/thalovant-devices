@@ -82,7 +82,7 @@ aiy:                             # an AIY Voice Kit's button and its LED (v2 Bon
   # wakeword_only: false
   # mute_hold_seconds: 3.0     # hold the button this long to mute the microphone, again to unmute; 0: off
   # button: action               # action | listen | stop | none
-  # extras: true               # false: only the turn's light and the mute's
+  # extras: true               # false: only the turn's light and the mutes' (microphone, sound off)
   # button_gpio: 23
   # led_gpio: 25               # the Voice HAT's LED
   # sysfs: "/sys/class/leds/ktd202x:led1/device"   # the Bonnet's LED on Google's image
@@ -96,7 +96,7 @@ led:                             # a plain LED on a GPIO pin
   # wakeword_only: false
   # active_high: true          # false: the LED is wired to the supply
   # brightness: 1.0            # 0 to 1
-  # extras: true               # false: only the turn's light
+  # extras: true               # false: only the turn's light and the sound-off light
   # follow_audio: true         # while speaking the lamp moves with the sound
   # night_start: "22:00"       # from then until night_end the quiet signals are dimmed
   # night_end: "06:00"

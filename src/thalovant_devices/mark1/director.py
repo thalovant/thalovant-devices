@@ -12,6 +12,9 @@ What each part of the faceplate says:
             cyan, open             heard the wake word, listening
             violet, squinting      thinking
             brand blue, open       speaking
+            purple, open           the sound is off (volume muted or zero): at rest, and while "speaking"
+            amber or yellow        the same signals with the sound off: yellow blinks with purple between; amber
+              with purple            stays steady beside the mouth's speaker, and takes turns with purple without it
             amber                  the hub is out of reach, or the satellite is down
             blinking yellow        something is waiting (an unread notification)
             pulsing amber          an alarm or a timer is ringing
@@ -21,6 +24,8 @@ What each part of the faceplate says:
             a wavy line            listening
             a dot going to and fro thinking
             lips                   speaking, following the voice's own timeline when there is one
+            a speaker, crossed out the sound is off: instead of the idle mouth, and instead of the lips; beside the
+                                   offline mark when the hub is out of reach
             scrolling text         a notification, a card's title, a short reply, an alarm's label
             the temperature        a weather card, with its icon
 
@@ -77,6 +82,10 @@ MAX_QUEUE = 4
 SHORT_REPLY = 24
 #: The eyes of a muted microphone.
 MUTED_RED = (255, 0, 0)
+#: The eyes of a speaker that is off (the same purple as the AIY lamp's).
+PURPLE: Rgb = indicator.SOUND_OFF_RGB
+#: The mouth's pictures that say the sound is off.
+SOUND_OFF_FACES = ("soundoff", "muted_soundoff", "offline_soundoff")
 #: How long the lips stay closed waiting for a satellite that describes its speech, before the generic movement
 #: takes over: the answer is still being synthesised, and a mouth that talks before there is sound looks wrong.
 SILENT_WAIT = 8.0
@@ -158,9 +167,12 @@ ECHO_WINDOW = 4.0
 class EyesPlan(NamedTuple):
     color: Rgb
     level: int
-    #: "open", "narrow", "spin", "pulse" or "volume"
+    #: "open", "narrow", "spin", "pulse", "volume" or "notify" (blinking)
     mode: str = "open"
     volume: int = 0
+    #: What a blink shows between two flashes of `color`; None: dark. (The faceplate can only blink to dark, so a
+    #: blink with a colour between is run from here.)
+    gap: Optional[Rgb] = None
 
 
 class TextItem:
@@ -507,8 +519,9 @@ class Director:
             self._force_redraw = False
             self.link.send("system.version")
         self._admit_text(snap, now)
-        self._apply_eyes(self._eyes_plan(snap, now), now)
-        self._apply_mouth(self._mouth_plan(snap, now), now)
+        mouth = self._mouth_plan(snap, now)
+        self._apply_eyes(self._with_sound_off(self._eyes_plan(snap, now), mouth, snap, now), now)
+        self._apply_mouth(mouth, now)
         self._apply_mouth_level(now)
         self._apply_settings()
         self._animate(snap, now)
@@ -749,12 +762,15 @@ class Director:
         elif state == "thinking":
             colour, mode = VIOLET, "narrow"
         elif state == "speaking":
-            pass
+            if snap.sound_off:
+                colour = PURPLE
         else:   # listening for the wake word
             if snap.hub_connected is False:
                 colour = AMBER
             elif snap.unread > 0 and self.cfg.messages.notifications:
                 colour, mode = YELLOW, "notify"
+            elif snap.sound_off:
+                colour = PURPLE
         if state in ("thinking", "speaking", "listening") and self._upset(now):
             colour, mode = AMBER, "open"
         elif state == "listening" and mode in ("open", "notify"):
@@ -764,6 +780,17 @@ class Director:
         if now < self._vol_until and self._vol_percent is not None and mode != "spin":
             return EyesPlan(colour, base, "volume", self._volume_bars())
         return EyesPlan(colour, base, mode)
+
+    def _with_sound_off(self, eyes: EyesPlan, mouth: tuple, snap: Snapshot, now: float) -> EyesPlan:
+        """While the sound is off, a signal in the eyes does not hide it. A waiting notification's yellow blinks with
+        purple between. Amber (out of reach, a failure, a timer's end) stays as it is while the mouth shows the
+        speaker; when the mouth is busy with something else, the eyes take turns, amber and purple."""
+        if (not snap.sound_off or eyes.mode not in ("open", "notify") or eyes.color not in (AMBER, YELLOW)
+                or self._conv_state(snap, now) not in ("listening", "speaking")):
+            return eyes
+        if eyes.mode == "open" and mouth[0] == "icon" and mouth[1] in SOUND_OFF_FACES:
+            return eyes
+        return eyes._replace(mode="notify", gap=PURPLE)
 
     def _volume_bars(self) -> int:
         return max(0, min(11, int(round((self._vol_percent or 0) * 11 / 100.0))))
@@ -804,19 +831,20 @@ class Director:
             return self._ring_plan(snap, now)
         short = self._short_timer(snap)
         final = short if short is not None and short[1] <= TIMER_FINAL_SECONDS else None
-        if self.mic_muted and state != "speaking":
-            # Zipped lips, unless there is something to read or a timer about to end.
+        if self.mic_muted and (state != "speaking" or snap.sound_off):
+            # Zipped lips (beside a crossed-out speaker when the sound is off too), unless there is something to read
+            # or a timer about to end.
             if final is not None:
                 return final
             if self._text is not None:
                 return ("text", self._text.serial)
-            return short or ("icon", "muted")
+            return short or ("icon", "muted_soundoff" if snap.sound_off else "muted")
         if state == "hearing":
             return ("listen",)
         if state == "thinking":
             return ("think",)
         if state == "speaking":
-            return ("speak",)
+            return ("icon", "soundoff") if snap.sound_off else ("speak",)       # no lips for words nobody hears
         if now < self._frown_until:
             return ("icon", "frown")
         if state == "listening":
@@ -843,7 +871,7 @@ class Director:
         if state == "listening" and short is not None:
             return short                                    # timers ring without the hub
         if state == "listening" and snap.hub_connected is not False and now < self._smile_until \
-                and self.cfg.mouth.smile_after:
+                and self.cfg.mouth.smile_after and not snap.sound_off:
             return ("smile",)
         return self._idle_plan(snap, now)
 
@@ -852,7 +880,7 @@ class Director:
         idle = self.cfg.mouth.idle
         night_quiet = self._night() and not self.cfg.night.clock
         offline = snap.hub_connected is False
-        if idle == "info" and not night_quiet and not offline:
+        if idle == "info" and not night_quiet and not offline and not snap.sound_off:
             pages = self._info_pages(snap, now)
         else:
             if offline:
@@ -867,6 +895,10 @@ class Director:
                 base = ("smile",)
             else:
                 base = ("blank",)
+            # The crossed-out speaker takes the idle face's place, by night too, and stands beside the offline mark.
+            # The envelope makes way for it (the eyes blink yellow for as long as something waits).
+            if snap.sound_off:
+                base = ("icon", "offline_soundoff" if offline else "soundoff")
             pages = [(IDLE_PAGE_SECONDS, base)]
         alarm = self._next_alarm(snap)
         timers = self._timers(snap) if snap.state == "listening" else []
@@ -876,6 +908,8 @@ class Director:
             plan = pages[0][1]
             if alarm is not None and plan == ("blank",):
                 plan = ("alarmdot",)
+            elif alarm is not None and plan == ("icon", "soundoff"):
+                plan = ("icon", "soundoff", True)             # with the same LED in the corner
             if timer is None:
                 return plan
             pages = [(NIGHT_DARK_PAGE_SECONDS, plan), (NIGHT_TIMER_PAGE_SECONDS, timer)]
@@ -997,14 +1031,14 @@ class Director:
             # As bright as planned before anything new is drawn: setting it afterwards would redraw over it on a 1.5.
             self._send_level(plan.level, now)
             self._glow_level = None
-        if self._effects and plan.mode in ("notify", "pulse"):
+        if self._effects and plan.mode in ("notify", "pulse") and plan.gap is None:
             # Our firmware runs the movement itself: one line starts it, and the colour that follows ends it.
             if prev is None or (prev.mode in ("spin", "volume") and plan.mode != prev.mode):
                 send("eyes.reset")
             if prev is None or prev.level != plan.level:
                 self._send_level(plan.level, now)
             self._unlook = None                  # ending a glance now would end the movement with it
-            if prev is None or prev.mode != plan.mode or prev.color != plan.color:
+            if prev is None or prev.mode != plan.mode or prev.color != plan.color or prev.gap != plan.gap:
                 send(protocol.eyes_flash(plan.color, int(NOTIFY_HALF_PERIOD * 1000)) if plan.mode == "notify"
                      else protocol.eyes_pulse(plan.color, int(PULSE_PERIOD * 1000)))
             self._eyes = plan
@@ -1016,7 +1050,7 @@ class Director:
             send("eyes.reset")
         # Blinking leaves the colour alternating with dark, so going into it and out of it always says the colour.
         blinking = plan.mode == "notify", prev is not None and prev.mode == "notify"
-        ending = self._effects and prev is not None and prev.mode in ("notify", "pulse")
+        ending = self._effects and prev is not None and prev.mode in ("notify", "pulse") and prev.gap is None
         if prev is None or prev.color != plan.color or blinking[0] != blinking[1] or ending:
             # The wake word is answered at once, not faded to.
             sudden = self._expressive and plan.color == CYAN and prev is not None and prev.color != CYAN and self.cfg.eyes.fade_ms
@@ -1030,7 +1064,10 @@ class Director:
         if prev is None or prev.level != plan.level:
             self._send_level(plan.level, now)
         before = prev.mode if prev else None
-        if plan.mode != before or (plan.mode == "volume" and prev is not None and prev.volume != plan.volume):
+        # A new colour lights every LED, bar or not: the bar is then said again even when its height has not moved
+        # (the knob crossing zero changes the colour a moment after the bar is up).
+        if plan.mode != before or (plan.mode == "volume" and prev is not None
+                                   and (prev.volume != plan.volume or prev.color != plan.color)):
             if plan.mode == "spin":
                 send(protocol.eyes_spin())
             elif plan.mode == "narrow":
@@ -1142,7 +1179,10 @@ class Director:
             for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "icon":
-            for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS[plan[1]])):
+            face = glyphs.centered(glyphs.ICONS[plan[1]])
+            if len(plan) > 2:
+                face.set(WIDTH - 1, HEIGHT - 1)                 # an alarm is set
+            for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "weather":
             send(protocol.weather_line(plan[1], glyphs.weather_icon(plan[2])))
@@ -1300,14 +1340,16 @@ class Director:
         self._eyes = self._eyes._replace(level=max(1, min(30, level)))
 
     def _animate_notify(self, now: float) -> None:
-        """Eyes that blink their colour while a notification waits (the stock faceplate cannot do it alone)."""
-        if self._effects or not self._eyes or self._eyes.mode != "notify":
+        """Eyes that blink their colour: while a notification waits (the stock faceplate cannot do it alone), and any
+        blink that shows a colour between two flashes (no faceplate can)."""
+        if not self._eyes or self._eyes.mode != "notify" or (self._effects and self._eyes.gap is None):
             return
         lit = int((now - self._notify_since) / NOTIFY_HALF_PERIOD) % 2 == 0
         if lit == self._notify_lit:
             return
         self._notify_lit = lit
-        self.link.send(protocol.eyes_color(self._eyes.color if lit else DARK), key="eyes.color")
+        between = DARK if self._eyes.gap is None else self._eyes.gap
+        self.link.send(protocol.eyes_color(self._eyes.color if lit else between), key="eyes.color")
 
     def _blink_delay(self) -> float:
         low, high = BLINK_LIMITS
