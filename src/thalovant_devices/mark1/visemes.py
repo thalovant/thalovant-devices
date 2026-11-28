@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Mouth shapes from what is being said, timed by how it sounds.
 
 A remote synthesiser sends sound and no phoneme times, so loudness alone drove the mouth: mostly one shape, opening

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """profiles/board.py against a board made of a temporary directory and scripted commands."""
 
 import importlib.util
@@ -186,8 +188,10 @@ class Profiles(unittest.TestCase):
         for path in (REPO / "profiles").rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
                 text = path.read_text().lower()
-                for word in ("goldyfruit", "smartgic", "k8s.home", "identity:", "access_key", "latitude", "psk"):
+                for word in ("identity:", "access_key", "latitude", "psk"):
                     self.assertNotIn(word, text, "%s in %s" % (word, path.name))
+                self.assertNotRegex(text, r"\b(10|192\.168|172\.(1[6-9]|2\d|3[01]))(\.\d{1,3}){2,3}\b",
+                                    "a private address in %s" % path.name)
 
     def test_a_profile_name_cannot_leave_the_directory(self):
         for name in ("../drivers", "aiy-v1/..", "", "nothing"):

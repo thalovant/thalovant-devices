@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import unittest
 
 from tests.harness import HAVE_FIRMWARE, Bench, needs_firmware, lit

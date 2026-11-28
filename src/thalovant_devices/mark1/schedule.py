@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the Mark 1 knows of the household's alarms and timers.
 
 The satellite's state file names only the next thing due, so the whole list is asked of its control port

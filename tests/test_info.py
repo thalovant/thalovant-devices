@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import datetime
 import unittest
 
@@ -8,7 +10,7 @@ from thalovant_devices.mark1 import glyphs
 
 CARD = {"id": "w1", "kind": "weather", "shown_at": 1.0, "figures": {"temperature": "-4"}, "icon": "cloud"}
 #: The weather skill's card as thalovant-voice 0.12.67 writes it (a Mark 1, 2026-11-26), cut to what matters.
-LAYOUT = {"kind": "layout", "id": "weather", "skill": "thalovant-skill-weather.thalovant", "title": "Montr\u00e9al",
+LAYOUT = {"kind": "layout", "id": "weather", "skill": "thalovant-skill-weather.thalovant", "title": "Z\u00fcrich",
           "body": "cloudy", "figures": {}, "icon": "", "shown_at": 2.0,
           "data": {"temperature": "0", "icon": "cloudy", "figures": {"temperature": "0", "feels_like": "-5"}}}
 

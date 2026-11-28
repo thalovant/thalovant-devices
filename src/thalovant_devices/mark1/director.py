@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the Mark 1's eyes and mouth should show, decided from what the satellite is doing.
 
 Each tick the director reads the satellite's state and works out a *plan*: what the eyes look

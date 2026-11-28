@@ -2,7 +2,7 @@
 title: AIY Voice Kit v2 on a Pi Zero 2 W
 match: {model: "Raspberry Pi Zero 2", hat: "AIY VoiceBonnet"}
 packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dnsmasq-base]
-manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
+manual_packages: [thalovant-devices]          # installed from a release: deploy/install.sh
 drivers:                                       # the Bonnet's kernel modules and its sample-rate converters
   script: drivers/aiy-voicebonnet/install.sh
   dkms: aiy-voicebonnet

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install thalovant-devices on a Pi from a workstation with ssh (and gh, for a release).
+# Install thalovant-devices on a Pi from a workstation with ssh (and curl, for a release).
 #
 #   deploy/install.sh user@host --tag v0.1.0 --enable mark1          install a release, enable the Mark 1 faceplate
 #   deploy/install.sh user@host --deb dist/thalovant-devices_0.1.0_all.deb --enable aiy,led
@@ -7,6 +7,9 @@
 #
 # Installing is repeatable. It restarts only what is already running; --enable turns a device on. A settings file
 # you have changed is kept (dpkg would otherwise stop to ask, with nobody to answer).
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
@@ -42,8 +45,12 @@ fi
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 if [ -z "$DEB" ]; then
   [ -n "$TAG" ] || { echo "say which release (--tag vX.Y.Z) or which file (--deb path)" >&2; exit 2; }
-  gh release download "$TAG" --repo thalovant/thalovant-devices --pattern 'thalovant-devices_*_all.deb' --dir "$WORK"
-  DEB="$(ls "$WORK"/thalovant-devices_*_all.deb)"
+  case "$TAG" in v[0-9]*) ;; *) echo "a release is named vX.Y.Z, not $TAG" >&2; exit 2 ;; esac
+  case "$TAG" in *[!v0-9.]*) echo "a release is named vX.Y.Z, not $TAG" >&2; exit 2 ;; esac
+  DEB="$WORK/thalovant-devices_${TAG#v}_all.deb"
+  curl -fsSL --proto '=https' -o "$DEB" \
+    "https://github.com/thalovant/thalovant-devices/releases/download/$TAG/thalovant-devices_${TAG#v}_all.deb" \
+    || { echo "could not download release $TAG: see https://github.com/thalovant/thalovant-devices/releases" >&2; exit 1; }
 fi
 [ -f "$DEB" ] || { echo "no such file: $DEB" >&2; exit 2; }
 

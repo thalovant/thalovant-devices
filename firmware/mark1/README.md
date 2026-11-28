@@ -2,8 +2,8 @@
 
 The Arduino (ATmega328P) behind the eyes, the mouth and the knob. Based on
 [OpenVoiceOS/mycroft-mark1-firmware](https://github.com/OpenVoiceOS/mycroft-mark1-firmware) at commit `8f4dd29`
-(1.4.2), kept here since 2026-11-26. Apache-2.0; the libraries under `lib/` have their own licences (see
-`debian/copyright`).
+(1.4.2), kept here since 2026-11-26. Apache-2.0; the libraries under `lib/` and the Arduino core in the built image
+have their own licences, and a released image comes with its source: [NOTICE.md](NOTICE.md).
 
 ## What changed
 
@@ -57,7 +57,7 @@ A command is worked on in the buffer it arrived in; do not copy lines. The simul
 ## Build and test
 
 ```bash
-./build.sh /tmp/mark1-fw                  # a container with PlatformIO; firmware.hex lands there
+./build.sh /tmp/mark1-fw                  # a container with PlatformIO; firmware.hex and its source archive land there
 sim/test_firmware.py /tmp/mark1-fw        # the build on a simulated chip (simavr, in a container)
 ```
 

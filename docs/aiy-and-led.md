@@ -1,5 +1,21 @@
 # The AIY Voice Bonnet and a GPIO LED
 
+The settings most people change, in `/etc/thalovant/devices.yaml` (every one is listed there, commented):
+
+```yaml
+aiy:
+  color: green          # while it hears you: a name, #rrggbb or [r, g, b]
+  thinking_color: "#0046ff"
+  speaking_color: "#00d2be"
+  pulse: true           # false: steady through the whole turn
+  wakeword_only: false  # true: lit only while it listens, not while it thinks or speaks
+  button: action        # what a press asks of the satellite: action | listen | stop | none
+led:
+  gpio: 25              # BCM number. The LED is driven only when this is set.
+```
+
+Holding the button mutes the microphone.
+
 ## What each lamp shows
 
 | The satellite is | Lamp |
@@ -94,6 +110,6 @@ from any other, so it is only driven when you say so: `aiy.enabled: "true"` in `
 
 ## Permissions
 
-The daemons run as root, as the sj201 ones do: a GPIO line, a sysfs file and the satellite's `0600` control file are all
+The daemons run as root: a GPIO line, a sysfs file and the satellite's `0600` control file are all
 root's to reach. The units are hardened (read-only filesystem, no new privileges); see
 `debian/thalovant-devices.thalovant-aiy.service`.

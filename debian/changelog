@@ -1,3 +1,16 @@
+thalovant-devices (0.13.1) unstable; urgency=medium
+
+  * Licensed under the Apache License 2.0; the kernel drivers and the faceplate
+    firmware's libraries keep their own licences.  A release now carries the
+    source of its faceplate firmware.
+  * Mark 1: from the old software's settings files the daemon now takes only a
+    device path or a plain socket:// address as the serial port.  The daemon
+    runs as root, some of those files are the satellite account's own, and
+    other pyserial addresses can write files.
+  * deploy/install.sh downloads a release without a GitHub login.
+
+ -- Thalovant <hello@thalovant.com>  Sat, 28 Nov 2026 18:30:00 -0500
+
 thalovant-devices (0.13.0) unstable; urgency=medium
 
   * Sound off shows, and stays while it lasts (the satellite's volume muted or
@@ -13,7 +26,7 @@ thalovant-devices (0.13.0) unstable; urgency=medium
   * Mark 1: the volume bar stays a bar when the eyes change colour under it
     (all 24 LEDs lit when the knob crossed zero).
 
- -- Thalovant <gaetan.trellu@gmail.com>  Sat, 28 Nov 2026 08:45:00 -0500
+ -- Thalovant <hello@thalovant.com>  Sat, 28 Nov 2026 08:45:00 -0500
 
 thalovant-devices (0.12.0) unstable; urgency=medium
 
@@ -26,7 +39,7 @@ thalovant-devices (0.12.0) unstable; urgency=medium
     it; the Bonnet's night-time ticks at a timer's end are not dimmer than the
     ones before.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:55:00 -0500
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 23:55:00 -0500
 
 thalovant-devices (0.11.0) unstable; urgency=medium
 
@@ -39,7 +52,7 @@ thalovant-devices (0.11.0) unstable; urgency=medium
     the next.
   * The Mark 1 eyes turn cyan at once at the wake word.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:10:00 -0500
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 23:10:00 -0500
 
 thalovant-devices (0.10.0) unstable; urgency=medium
 
@@ -53,7 +66,7 @@ thalovant-devices (0.10.0) unstable; urgency=medium
     faster, and asks the face to sleep if it stops; with 1.5 or later the eyes
     brighten with the voice. Older firmware is driven as before.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 21:55:00 -0500
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 21:55:00 -0500
 
 thalovant-devices (0.9.0) unstable; urgency=medium
 
@@ -67,7 +80,7 @@ thalovant-devices (0.9.0) unstable; urgency=medium
     the faceplate run the notification blink and the alarm pulse, and dims the
     mouth at night (mark1.night.mouth_level). Older firmware is driven as before.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 23:35:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 23:35:00 +0000
 
 thalovant-devices (0.8.2) unstable; urgency=medium
 
@@ -75,7 +88,7 @@ thalovant-devices (0.8.2) unstable; urgency=medium
     them stopped: the button, the lamps and the faceplate went dead until the
     next boot.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 22:58:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 22:58:00 +0000
 
 thalovant-devices (0.8.1) unstable; urgency=medium
 
@@ -85,7 +98,7 @@ thalovant-devices (0.8.1) unstable; urgency=medium
     at dpkg's question.
   * The hold-to-mute firmware change is in firmware/mark1.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 22:40:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 22:40:00 +0000
 
 thalovant-devices (0.8.0) unstable; urgency=medium
 
@@ -94,7 +107,7 @@ thalovant-devices (0.8.0) unstable; urgency=medium
     steady yellow eyes and a slow breath).
   * Mark 1: stopping the daemon no longer logs a failed serial read.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 20:50:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 20:50:00 +0000
 
 thalovant-devices (0.7.1) unstable; urgency=medium
 
@@ -102,7 +115,7 @@ thalovant-devices (0.7.1) unstable; urgency=medium
     read as a message and scrolled). Nothing the daemon's own quiet question
     brings up is scrolled.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 16:15:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 16:15:00 +0000
 
 thalovant-devices (0.7.0) unstable; urgency=medium
 
@@ -110,7 +123,7 @@ thalovant-devices (0.7.0) unstable; urgency=medium
     turn, the temperature from the hub's weather skill (a silent question every
     30 minutes in the day, hidden from the face).
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 16:00:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 16:00:00 +0000
 
 thalovant-devices (0.6.0) unstable; urgency=medium
 
@@ -119,14 +132,14 @@ thalovant-devices (0.6.0) unstable; urgency=medium
     it stops talking, and a short smile when a conversation ends. Sent lines
     are logged at debug level.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 15:30:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 15:30:00 +0000
 
 thalovant-devices (0.5.0) unstable; urgency=medium
 
   * AIY and GPIO LEDs move with the voice while the satellite speaks (from its
     speech timeline), bright on the loud parts and dim in the gaps.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 15:00:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 15:00:00 +0000
 
 thalovant-devices (0.4.0) unstable; urgency=medium
 
@@ -137,14 +150,14 @@ thalovant-devices (0.4.0) unstable; urgency=medium
   * Mark 1: `mark1 mute` mutes the microphone; solid red eyes and zipped lips
     while muted. A firmware line `mic.mute.toggle` does the same.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:45:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 14:45:00 +0000
 
 thalovant-devices (0.3.1) unstable; urgency=medium
 
   * Mark 1 mouth: lips stay closed until the speech starts (and after it ends)
     instead of moving while the answer is still being made.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:20:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 14:20:00 +0000
 
 thalovant-devices (0.3.0) unstable; urgency=medium
 
@@ -155,7 +168,7 @@ thalovant-devices (0.3.0) unstable; urgency=medium
   * Mark 1 eyes blink like a person's: every two to five seconds, unevenly,
     sometimes twice, also while hearing and speaking; a glance now and then.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 14:00:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 14:00:00 +0000
 
 thalovant-devices (0.2.0) unstable; urgency=medium
 
@@ -165,11 +178,11 @@ thalovant-devices (0.2.0) unstable; urgency=medium
     the Voice Bonnet uses a colour per state (aiy.thinking_color,
     aiy.speaking_color).
 
- -- Thalovant <gaetan.trellu@gmail.com>  Thu, 26 Nov 2026 12:00:00 +0000
+ -- Thalovant <hello@thalovant.com>  Thu, 26 Nov 2026 12:00:00 +0000
 
 thalovant-devices (0.1.0) unstable; urgency=medium
 
   * First release: the Mycroft Mark 1 faceplate, the AIY Voice Bonnet v2 and a
     GPIO wake-word LED.
 
- -- Thalovant <gaetan.trellu@gmail.com>  Sun, 22 Nov 2026 12:00:00 +0000
+ -- Thalovant <hello@thalovant.com>  Sun, 22 Nov 2026 12:00:00 +0000

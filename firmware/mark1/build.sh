@@ -1,5 +1,8 @@
 #!/bin/sh
 # Build the faceplate firmware in a container: build.sh OUTPUT_DIRECTORY (needs podman or docker).
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 out=${1:?usage: build.sh OUTPUT_DIRECTORY}
@@ -14,4 +17,14 @@ engine=$(command -v podman || command -v docker)
     cp .pio/build/pro16MHzatmega328/firmware.hex .pio/build/pro16MHzatmega328/firmware.elf /out/
     # where the heap begins and ends, for the memory check of the simulator tests
     /root/.platformio/packages/toolchain-atmelavr/bin/avr-nm /out/firmware.elf | grep -E " (__brkval|__heap_start)$" > /out/symbols.txt
+    # The source of this image, to publish beside it: these files and the Arduino core they were built with (NOTICE.md).
+    bundle=/tmp/bundle/mark1-faceplate-firmware-source
+    core=/root/.platformio/packages/framework-arduino-avr
+    mkdir -p $bundle/arduino-core/cores $bundle/arduino-core/variants
+    tar --exclude=.pio -cf - . | tar -C $bundle -xf -
+    cp -r $core/cores/arduino $bundle/arduino-core/cores/
+    cp -r $core/variants/eightanaloginputs $bundle/arduino-core/variants/
+    cp $core/package.json $bundle/arduino-core/
+    tar -C /tmp/bundle --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - mark1-faceplate-firmware-source \
+        | gzip -n > /out/mark1-faceplate-firmware-source.tar.gz
     grep -E "^(RAM|Flash):|warning:" /out/build.log | head -30'

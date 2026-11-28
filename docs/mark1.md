@@ -48,8 +48,9 @@ sudo alsactl store
 
 ## 3. The satellite
 
-Install thalovant-voice by its own instructions (the installer, or `pip install "thalovant-voice[portaudio]"` with
-`libportaudio2`). A Lite image has no PipeWire and the satellite then plays through ALSA by name; the microphone's
+Install Thalovant Voice by its own instructions
+([Install Thalovant Voice](https://docs.thalovant.com/manage/install-thalovant-voice/)) and pair it. On Linux it uses
+`libportaudio2`. A Lite image has no PipeWire and the satellite then plays through ALSA by name; the microphone's
 mute (below) needs PipeWire, which the board this was tried on also uses for echo cancellation. Then:
 
 ```bash
@@ -59,8 +60,8 @@ thalovant-voice say "Hello from the Mark 1."
 thalovant-voice level
 ```
 
-A Pi 3 has 1 GB. It keeps the wake word, the speech detector, the microphone and the speaker and sends the rest
-over HTTPS ([remote speech](https://github.com/thalovant/thalovant-voice/blob/main/docs/remote-speech.md)):
+A Pi 3 has 1 GB. It keeps the wake word, the speech detector, the microphone and the speaker, and sends recognition and
+speech to servers you name, over HTTPS (the satellite's remote speech):
 
 ```yaml
 # voice.yaml
@@ -113,6 +114,66 @@ sudo thalovant-devices check
 
 `probe` blinks the eyes cyan and scrolls HELLO. If the firmware is old or the board does not answer, see
 [firmware-notes.md](firmware-notes.md); the firmware's flashing (`avrdude`, the GPIO programmer) is not done here.
+
+## What the faceplate shows
+
+| The satellite is | Eyes | Mouth |
+| --- | --- | --- |
+| starting | spinning | dark |
+| waiting for the wake word | brand blue, now and then a blink or a glance | dark; or the time, a smile, or the time, date and temperature in turn (`mouth.idle`) |
+| hearing you (wake word heard) | cyan | a wavy line |
+| thinking | violet, squinting | a dot going to and fro |
+| speaking | brand blue, open | lips, following the voice's own timeline when the satellite publishes one |
+| ringing an alarm or a timer | pulsing amber, as bright as by day | bells, then the time (a timer: bells and `0:00`), with its name read between |
+| out of reach (hub down, satellite down) | amber (dim when the satellite is down) | an offline mark, or a warning triangle |
+| holding unread notifications | blinking yellow | a small envelope |
+| told a request failed | amber while the apology is said | a frown after it |
+| running a timer | amber in its last ten seconds | the time left ([alarms and timers](#alarms-and-timers)) |
+| playing music | | a note, and "artist - title" scrolling when a track starts |
+| muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
+| **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
+
+Besides the states:
+
+* **Time.** `mouth.idle: clock` keeps the time on the mouth (24 hour, or 12 hour with a small A or P,
+  following the satellite's `location.clock`); `thalovant-devices mark1 time` shows it for a few seconds on demand.
+  At night (22:00 to 06:00 by default) the eyes dim and an idle clock goes dark.
+* **Messages.** A notification arriving scrolls once, when the assistant is free: it waits for a turn to end and
+  never interrupts one. A card the hub's skills show is read the same way, except weather, which is drawn
+  as an icon and the temperature until the card goes. Short replies ("It's 3:42 PM.", "Done.") scroll after
+  they are spoken (`messages.replies: short | all | off`), except where a picture says it already: a ringing alarm,
+  or an alarm or timer just set, snoozed or cancelled.
+* **Alarms and timers.** Countdowns, the coming alarm and the ring are drawn on the mouth:
+  [alarms and timers](#alarms-and-timers).
+* **The volume.** Turning the knob steps the satellite's volume; the eyes show it as bars (0 to 11, "it goes to 11"),
+  also when the app or a spoken "louder" changes it.
+* **Sound off.** A speaker that is muted or at zero says so for as long as it is: [sound off](#sound-off).
+* **The knob and button.** A press is the satellite's big button: it stops a ringing alarm, cuts a reply, or
+  starts a turn. With [our firmware](../firmware/mark1/README.md), holding it for three seconds mutes or unmutes the
+  microphone, and for seven seconds opens the faceplate's own menu (the stock firmware opens the menu after two).
+  In the menu, *reboot*, *shutdown*, *ssh* allow
+  or block, and *demo* do what they say; *wifi* and *factory reset* run a command **you** name in the settings
+  (`menu.wifi_command`, `menu.factory_reset_command`) and otherwise say so and do nothing. *Illum* (brightness) is kept
+  across restarts (not when set at night: the faceplate is then showing the dimmed level, and a click there must not
+  become the daytime brightness). `wifi_command` and `factory_reset_command` run as a transient systemd unit, so that
+  they are not confined by this daemon's read-only filesystem. Each of these can be switched off.
+* **When the faceplate resets** (a brown-out, a loose cable), it has forgotten everything. The daemon notices its
+  boot banner and draws the scene again; a faceplate that stops answering for good can be reset through its reset
+  line (`mark1.reset_gpio: 4`).
+
+Tools, for a daemon that is running (they talk to it; nothing else may open the port):
+
+```bash
+sudo thalovant-devices mark1 text "Dinner is ready"
+sudo thalovant-devices mark1 time 10
+sudo thalovant-devices mark1 demo
+sudo thalovant-devices mark1 mute toggle  # or on, off
+sudo thalovant-devices mark1 status
+sudo thalovant-devices mark1 probe        # with the daemon stopped: asks the faceplate itself what firmware it runs
+```
+
+What is on the wire, and what the firmware does that the notes say it does not: [firmware notes](firmware-notes.md).
+Our own faceplate firmware, with a faster line and effects it runs itself: [firmware/mark1](../firmware/mark1/README.md).
 
 ## Time, date and temperature
 

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """A faceplate to test against: the Mark 1's firmware, ported (ovos-virtual-mark1), on a clock we move.
 
 `Bench` wires a `Director` to a virtual Arduino. Lines the director sends are executed at once, and

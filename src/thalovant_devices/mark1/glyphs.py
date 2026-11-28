@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The pictures Thalovant draws on the Mark 1's mouth, drawn here as text.
 
 Every picture is a few lines of `#` and `.`, so a change shows in a diff and the tests can

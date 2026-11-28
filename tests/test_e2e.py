@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The whole path, with a real serial stack: pyserial -> TCP -> the ported firmware, and the control port over HTTP."""
 
 import asyncio

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The Mark 1's view of the alarms and timers, and what it shows of them."""
 
 from __future__ import annotations

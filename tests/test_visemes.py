@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import json
 import tempfile
 import unittest
@@ -43,7 +45,7 @@ class WordTests(unittest.TestCase):
         self.assertEqual(v.script("").total, 0.0)
 
     def test_accents_are_folded(self):
-        self.assertEqual(v.script("Montréal").units, v.script("Montreal").units)
+        self.assertEqual(v.script("Zürich café").units, v.script("Zurich cafe").units)
 
 
 class AlignTests(unittest.TestCase):

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Pictures for the Mark 1's mouth: a 32 by 8 matrix of white LEDs.
 
 The faceplate takes an image as text. `mouth.icon=` is followed by an optional prefix

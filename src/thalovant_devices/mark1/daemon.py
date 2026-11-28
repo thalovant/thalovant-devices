@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The Mark 1 faceplate daemon: serial link, director, and a small socket for tools.
 
     thalovant-devices run mark1

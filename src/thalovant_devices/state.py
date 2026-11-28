@@ -1,10 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the satellite is doing, read from the file it keeps for exactly this.
 
 The Thalovant voice satellite knows nothing of the devices on the Pi it runs
 on. It keeps one small JSON file current (`voice-state.json`, written
 atomically, rewritten on every change and every ten seconds regardless) and
 listens on a local control port. A device daemon reads the one and calls the
-other; that is the whole contract, the same one thalovant-sj201 keeps.
+other; that is the whole contract.
 
 Two rules shape this module:
 

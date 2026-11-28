@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The mouth that follows the voice: the satellite's speech timeline, read as a viseme.
 
 When a satellite is started with `THALOVANT_SPEECH_SYNC_FILE=<path>` it keeps, while it speaks, a

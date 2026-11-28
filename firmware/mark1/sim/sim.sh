@@ -1,5 +1,8 @@
 #!/bin/sh
 # Run a script against a firmware build on a simulated chip:  sim.sh BUILD_DIRECTORY < script
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 build=$(cd "${1:?usage: sim.sh BUILD_DIRECTORY < script}" && pwd)

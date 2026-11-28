@@ -1,3 +1,4 @@
+// Modified by Thalovant, 2026. The changes are listed in firmware/mark1/README.md.
 // NOTE:  Version info can be found in ../lib/MycroftArduino/MycroftArduino.h
 
 #include <avr/wdt.h>

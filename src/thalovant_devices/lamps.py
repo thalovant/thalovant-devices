@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The lamps and the loop that drives them, shared by the AIY Bonnet and the plain GPIO LED."""
 
 from __future__ import annotations

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The satellite's local control port, called from a thread of its own.
 
 A button must never wait for HTTP, and a satellite that is restarting must never

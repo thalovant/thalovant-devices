@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What every device daemon shares: a loop that ends on a signal, and systemd's notifications.
 
 A daemon is a function that is called every `interval` seconds with the satellite's latest

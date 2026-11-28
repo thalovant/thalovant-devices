@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Compare a board with its profile, or set it up from it.
 
     board.py list
@@ -731,7 +733,7 @@ class Board:
         self.apply_services()
         missing = [x for x in p.get("manual_packages") or [] if not self.installed(x)]
         if missing:
-            self.say("Install by hand (a private release): %s, then run this again." % ", ".join(missing))
+            self.say("Install by hand (from its release): %s, then run this again." % ", ".join(missing))
         if self.reboot_needed or self.reboot_pending():
             self.say("Reboot, then run the same command again: the audio levels need the new boot.")
             return 3

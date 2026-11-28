@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """One lamp, one idea: is the assistant paying attention to you?
 
 This is what `ovos-phal-plugin-ww-led` and `ovos-phal-plugin-aiy-v2` did on the OVOS message bus,

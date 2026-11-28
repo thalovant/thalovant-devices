@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """One small YAML file for every device, checked field by field.
 
     /etc/thalovant/devices.yaml
@@ -334,6 +336,12 @@ def legacy_ovos(home: Path) -> Dict[str, Any]:
     return out
 
 
+#: What a file of the old software may name as the faceplate's port: a device node, or a plain network port (the
+#: virtual faceplate). Some of those files are the satellite account's own and this daemon runs as root, while
+#: pyserial reads other URLs as instructions (`spy://...?file=` writes a file).
+_LEGACY_PORT = re.compile(r"(/dev/[A-Za-z0-9_./:+-]+|socket://[A-Za-z0-9_.:\[\]-]+/?)\Z")
+
+
 def legacy_mark1(home: Path) -> Dict[str, Any]:
     """The serial port the OVOS plugin or classic Mycroft was set to, when somebody changed it."""
     for path in (Path("/etc/mycroft/mycroft.conf"), Path(home) / ".config" / "mycroft" / "mycroft.conf",
@@ -345,8 +353,13 @@ def legacy_mark1(home: Path) -> Dict[str, Any]:
                        data.get("enclosure")):
             if isinstance(source, dict):
                 for key in ("port", "rate"):
-                    if key in source and key not in found:
-                        found[key] = source[key]
+                    if key not in source or key in found:
+                        continue
+                    if key == "port" and not (isinstance(source[key], str) and _LEGACY_PORT.match(source[key])):
+                        log.warning("%s: port %r is not a device or a socket:// address: not used "
+                                    "(set mark1.port in devices.yaml)", path, source[key])
+                        continue
+                    found[key] = source[key]
         if found:
             return {"mark1": found}
     return {}

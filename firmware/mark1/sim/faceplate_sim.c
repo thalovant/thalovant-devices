@@ -1,3 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Thalovant
+// SPDX-License-Identifier: Apache-2.0
 /* Runs the faceplate firmware on a simulated ATmega328P (simavr) and talks to it as the Pi and a hand would.
  *
  *   faceplate_sim firmware.elf < script

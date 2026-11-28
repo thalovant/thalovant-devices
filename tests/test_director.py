@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import json
 import tempfile
 import unittest
@@ -619,7 +621,7 @@ class MessageTests(unittest.TestCase):
 @needs_firmware
 class CardTests(unittest.TestCase):
     def weather(self, temp="21.4", icon="rain", shown=5.0):
-        return {"kind": "weather", "id": "w1", "title": "Montreal", "body": "Rain", "icon": icon,
+        return {"kind": "weather", "id": "w1", "title": "Brussels", "body": "Rain", "icon": icon,
                 "figures": {"temperature": temp, "unit": "C"}, "shown_at": shown, "expires_at": None, "items": []}
 
     def test_a_weather_card_shows_the_icon_and_temperature_until_it_goes(self):
@@ -648,7 +650,7 @@ class CardTests(unittest.TestCase):
         card = self.weather(temp="mild")
         b.advance(1.0, b.snap("listening", display={"current": card}))
         self.assertEqual(b.mouth_state(), "text")
-        self.assertEqual(b.arduino.mouth.text, "MONTREAL: RAIN")
+        self.assertEqual(b.arduino.mouth.text, "BRUSSELS: RAIN")
 
     def test_text_cards_scroll_once(self):
         b = Bench()

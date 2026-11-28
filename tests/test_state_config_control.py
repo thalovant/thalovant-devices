@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import io
 import json
 import os
@@ -289,6 +291,27 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual((cfg.aiy.wakeword_only, cfg.aiy.pulse, cfg.aiy.button), (True, False, "stop"))
             self.assertEqual((cfg.led.gpio, cfg.led.wakeword_only), (25, True))
             self.assertEqual(cfg.mark1.port, "socket://127.0.0.1:5555")
+
+    def test_the_old_softwares_port_is_a_device_or_a_plain_socket_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "pi"
+            (home / ".config" / "mycroft").mkdir(parents=True)
+            old = home / ".config" / "mycroft" / "mycroft.conf"
+            path = Path(tmp) / "devices.yaml"
+            path.write_text("user: pi\n")
+            for port in ("/dev/ttyUSB0", "/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "socket://127.0.0.1:5555",
+                         "socket://[::1]:5555"):
+                old.write_text(json.dumps({"enclosure": {"port": port, "rate": 19200}}))
+                cfg, _ = config.load(path, home_lookup=lambda u: home)
+                self.assertEqual((cfg.mark1.port, cfg.mark1.rate), (port, 19200))
+            # The daemon is root's: pyserial's other URLs can write files, and the account's own file must not choose one.
+            for port in ("spy:///dev/ttyAMA0?file=/dev/mmcblk0", "SPY:///dev/null?file=/proc/x", "alt:///dev/ttyAMA0",
+                         "socket://host:1/?logging=debug", "/dev/null?file=x", "/etc/passwd", "ttyAMA0",
+                         "/dev/ttyAMA0\n", 7, ["/dev/ttyAMA0"]):
+                old.write_text(json.dumps({"enclosure": {"port": port, "rate": 19200}}))
+                with self.assertLogs("thalovant.devices.config", level="WARNING"):
+                    cfg, _ = config.load(path, home_lookup=lambda u: home)
+                self.assertEqual((cfg.mark1.port, cfg.mark1.rate), ("/dev/ttyAMA0", 19200), repr(port))
 
     def test_state_paths_follow_the_named_user(self):
         cfg, _ = config.validate({"user": "pi"})

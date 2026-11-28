@@ -1,6 +1,9 @@
 #!/bin/sh
 # Route the Voice Bonnet's RT5645 codec: the two microphones to the capture stream, the I2S playback stream to the
 # speaker. The codec's mixer starts with every route off. Safe to run again.
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: GPL-2.0-only
 CARD=${AIY_CARD:-aiyvoicebonnet}
 amixer -c "$CARD" scontrols >/dev/null 2>&1 || { echo "no $CARD sound card"; exit 0; }
 set_() { amixer -q -c "$CARD" cset name="$1" "$2" 2>/dev/null || echo "could not set: $1"; }

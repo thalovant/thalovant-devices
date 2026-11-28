@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Keep a Thalovant board on a good Wi-Fi connection. Run every few minutes by net-keeper.timer.
 
 Two failures seen on these boards (2026-11-26), each lasting hours with nothing to end it:

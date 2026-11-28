@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The microphone's mute: what holding the main button does.
 
 The satellite records from PipeWire, so muting means muting the board's own capture nodes (`wpctl set-mute`): every

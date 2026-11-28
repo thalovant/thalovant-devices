@@ -1,7 +1,7 @@
 Source: thalovant-devices
 Section: misc
 Priority: optional
-Maintainer: Thalovant <gaetan.trellu@gmail.com>
+Maintainer: Thalovant <hello@thalovant.com>
 Homepage: https://github.com/thalovant/thalovant-devices
 Build-Depends: debhelper-compat (= 13), dh-python, pybuild-plugin-pyproject, python3-all, python3-setuptools
 Rules-Requires-Root: no

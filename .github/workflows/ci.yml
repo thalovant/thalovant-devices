@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
 
+# Pull requests from forks run this too: it reads the code and nothing else, and uses no secret.
+permissions:
+  contents: read
+
 jobs:
   tests:
     # Python 3.11 is Raspberry Pi OS Bookworm's, 3.13 is Trixie's. The ported Mark 1 firmware
@@ -16,8 +20,8 @@ jobs:
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install --quiet pytest pyserial pyyaml gpiozero
@@ -33,7 +37,7 @@ jobs:
     container: debian:bookworm
     steps:
       - run: apt-get update -qq && apt-get install -y -qq git build-essential debhelper dh-python pybuild-plugin-pyproject python3-all python3-setuptools python3-yaml python3-serial devscripts
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: dpkg-buildpackage -us -uc -b
       - run: mkdir -p dist && mv ../*.deb dist/ && dpkg-deb -I dist/*.deb && dpkg-deb -c dist/*.deb
       # 0.8.1 and older stopped the daemons for an upgrade and never started them again.
@@ -42,7 +46,7 @@ jobs:
           mkdir ctl && dpkg-deb -e dist/*.deb ctl
           if grep -s "deb-systemd-invoke stop" ctl/preinst; then echo "the package stops a daemon before an upgrade"; exit 1; fi
           for unit in mark1 aiy led; do grep -q "try-restart 'thalovant-$unit.service'" ctl/postinst; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deb
           path: dist/*.deb
@@ -50,10 +54,10 @@ jobs:
     # The Mark 1 faceplate firmware: built with the pinned tools, then run on a simulated chip.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: firmware/mark1/build.sh "$RUNNER_TEMP/mark1"
       - run: python3 firmware/mark1/sim/test_firmware.py "$RUNNER_TEMP/mark1"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: mark1-firmware
           path: ${{ runner.temp }}/mark1/firmware.hex
