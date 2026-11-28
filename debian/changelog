@@ -1,3 +1,15 @@
+thalovant-devices (0.13.0) unstable; urgency=medium
+
+  * Sound off shows, and stays while it lasts (the satellite's volume muted or
+    zero): purple eyes and a crossed-out speaker on the Mark 1, a steady dim
+    light, purple on the Voice Bonnet, on the lamps.  With the microphone muted
+    too the Mark 1 shows both.  A ringing alarm and the muted microphone come
+    first; failures, the hub out of reach, notifications and timers still show.
+    Night dimming applies to it but never makes it dark.  The faceplate's
+    firmware is unchanged.
+
+ -- Thalovant <gaetan.trellu@gmail.com>  Sat, 28 Nov 2026 08:45:00 -0500
+
 thalovant-devices (0.12.0) unstable; urgency=medium
 
   * Mark 1 alarms and timers: a timer's last ten minutes keep the mouth, with a

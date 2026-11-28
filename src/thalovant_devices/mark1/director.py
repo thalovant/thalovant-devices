@@ -12,6 +12,7 @@ What each part of the faceplate says:
             cyan, open             heard the wake word, listening
             violet, squinting      thinking
             brand blue, open       speaking
+            purple, open           the sound is off (volume muted or zero): at rest, and while "speaking"
             amber                  the hub is out of reach, or the satellite is down
             blinking yellow        something is waiting (an unread notification)
             pulsing amber          an alarm or a timer is ringing
@@ -21,6 +22,7 @@ What each part of the faceplate says:
             a wavy line            listening
             a dot going to and fro thinking
             lips                   speaking, following the voice's own timeline when there is one
+            a speaker, crossed out the sound is off: instead of the idle mouth, and instead of the lips
             scrolling text         a notification, a card's title, a short reply, an alarm's label
             the temperature        a weather card, with its icon
 
@@ -77,6 +79,8 @@ MAX_QUEUE = 4
 SHORT_REPLY = 24
 #: The eyes of a muted microphone.
 MUTED_RED = (255, 0, 0)
+#: The eyes of a speaker that is off (the same purple as the AIY lamp's).
+PURPLE: Rgb = indicator.SOUND_OFF_RGB
 #: How long the lips stay closed waiting for a satellite that describes its speech, before the generic movement
 #: takes over: the answer is still being synthesised, and a mouth that talks before there is sound looks wrong.
 SILENT_WAIT = 8.0
@@ -749,12 +753,15 @@ class Director:
         elif state == "thinking":
             colour, mode = VIOLET, "narrow"
         elif state == "speaking":
-            pass
+            if snap.sound_off:
+                colour = PURPLE
         else:   # listening for the wake word
             if snap.hub_connected is False:
                 colour = AMBER
             elif snap.unread > 0 and self.cfg.messages.notifications:
                 colour, mode = YELLOW, "notify"
+            elif snap.sound_off:
+                colour = PURPLE
         if state in ("thinking", "speaking", "listening") and self._upset(now):
             colour, mode = AMBER, "open"
         elif state == "listening" and mode in ("open", "notify"):
@@ -804,19 +811,20 @@ class Director:
             return self._ring_plan(snap, now)
         short = self._short_timer(snap)
         final = short if short is not None and short[1] <= TIMER_FINAL_SECONDS else None
-        if self.mic_muted and state != "speaking":
-            # Zipped lips, unless there is something to read or a timer about to end.
+        if self.mic_muted and (state != "speaking" or snap.sound_off):
+            # Zipped lips (beside a crossed-out speaker when the sound is off too), unless there is something to read
+            # or a timer about to end.
             if final is not None:
                 return final
             if self._text is not None:
                 return ("text", self._text.serial)
-            return short or ("icon", "muted")
+            return short or ("icon", "muted_soundoff" if snap.sound_off else "muted")
         if state == "hearing":
             return ("listen",)
         if state == "thinking":
             return ("think",)
         if state == "speaking":
-            return ("speak",)
+            return ("icon", "soundoff") if snap.sound_off else ("speak",)       # no lips for words nobody hears
         if now < self._frown_until:
             return ("icon", "frown")
         if state == "listening":
@@ -843,7 +851,7 @@ class Director:
         if state == "listening" and short is not None:
             return short                                    # timers ring without the hub
         if state == "listening" and snap.hub_connected is not False and now < self._smile_until \
-                and self.cfg.mouth.smile_after:
+                and self.cfg.mouth.smile_after and not snap.sound_off:
             return ("smile",)
         return self._idle_plan(snap, now)
 
@@ -852,7 +860,7 @@ class Director:
         idle = self.cfg.mouth.idle
         night_quiet = self._night() and not self.cfg.night.clock
         offline = snap.hub_connected is False
-        if idle == "info" and not night_quiet and not offline:
+        if idle == "info" and not night_quiet and not offline and not snap.sound_off:
             pages = self._info_pages(snap, now)
         else:
             if offline:
@@ -867,6 +875,10 @@ class Director:
                 base = ("smile",)
             else:
                 base = ("blank",)
+            # The crossed-out speaker takes the idle face's place, by night too. The offline mark keeps it; the
+            # envelope does not need to (the eyes blink yellow for as long as something waits).
+            if snap.sound_off and not offline:
+                base = ("icon", "soundoff")
             pages = [(IDLE_PAGE_SECONDS, base)]
         alarm = self._next_alarm(snap)
         timers = self._timers(snap) if snap.state == "listening" else []
@@ -876,6 +888,8 @@ class Director:
             plan = pages[0][1]
             if alarm is not None and plan == ("blank",):
                 plan = ("alarmdot",)
+            elif alarm is not None and plan == ("icon", "soundoff"):
+                plan = ("icon", "soundoff", True)             # with the same LED in the corner
             if timer is None:
                 return plan
             pages = [(NIGHT_DARK_PAGE_SECONDS, plan), (NIGHT_TIMER_PAGE_SECONDS, timer)]
@@ -1142,7 +1156,10 @@ class Director:
             for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "icon":
-            for line in protocol.icon_lines(glyphs.centered(glyphs.ICONS[plan[1]])):
+            face = glyphs.centered(glyphs.ICONS[plan[1]])
+            if len(plan) > 2:
+                face.set(WIDTH - 1, HEIGHT - 1)                 # an alarm is set
+            for line in protocol.icon_lines(face):
                 send(line)
         elif kind == "weather":
             send(protocol.weather_line(plan[1], glyphs.weather_icon(plan[2])))

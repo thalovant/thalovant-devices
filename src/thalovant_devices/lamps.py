@@ -107,6 +107,9 @@ class RgbLamp:
             ok = self.driver.apply(ktd202x.pattern_command(8000, 0.016), self._scaled(indicator.OFFLINE_RGB, 0.5), ktd202x.PATTERN)
         elif mode == indicator.MUTED:
             ok = self.driver.apply(None, self._scaled(indicator.MUTED_RGB, indicator.MUTED_BRIGHTNESS), ktd202x.ON)
+        elif mode == indicator.SOUND_OFF:
+            ok = self.driver.apply(None, self._scaled(indicator.SOUND_OFF_RGB,
+                                                      indicator.duty(indicator.SOUND_OFF_BRIGHTNESS)), ktd202x.ON)
         elif mode == indicator.STARTING:
             ok = self.driver.apply(ktd202x.breathe(indicator.STARTING_SECONDS * 1000),
                                    self._scaled(indicator.STARTING_RGB, 0.3), ktd202x.PATTERN)
@@ -171,6 +174,7 @@ class MulticolorLamp:
         return {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color,
                 indicator.ALARM: indicator.ALARM_RGB, indicator.OFFLINE: indicator.OFFLINE_RGB,
                 indicator.NOTIFY: indicator.NOTIFY_RGB, indicator.MUTED: indicator.MUTED_RGB,
+                indicator.SOUND_OFF: indicator.SOUND_OFF_RGB,
                 indicator.STARTING: indicator.STARTING_RGB, indicator.ERROR: indicator.ERROR_RGB,
                 indicator.VOLUME: indicator.VOLUME_RGB, indicator.TIMER: indicator.TIMER_RGB}.get(mode, color)
 
@@ -276,7 +280,8 @@ class IndicatorService:
             self.mute.keep()
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
                                   muted=self.mute is not None and self.mute.off)
-        if mode in (indicator.OFF, indicator.STARTING) and now < self._flash_until and snap.state in ("listening", "starting", "down"):
+        if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until
+                and snap.state in ("listening", "starting", "down")):
             mode = indicator.LISTEN
         elif mode != indicator.OFF:
             self._flash_until = 0.0
@@ -313,8 +318,10 @@ class IndicatorService:
                                                                    fade_from=self._fade_from)
         dim = 1.0
         if quiet:
-            dim = indicator.night_share(indicator.peak(mode, urgent=urgent),
-                                        float(getattr(self.cfg, "night_brightness", 1.0)))
+            night = float(getattr(self.cfg, "night_brightness", 1.0))
+            if mode == indicator.SOUND_OFF:
+                night = max(night, 0.01)         # dimmed with the others, but never dark: it is a mute
+            dim = indicator.night_share(indicator.peak(mode, urgent=urgent), night)
             level = seen = seen * dim
         extra: dict = {}
         if dim < 1.0:
@@ -338,8 +345,9 @@ class IndicatorService:
         else:
             self._last = (seen, color)
         self.lamp.show(mode, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from, level=level, **extra)
-        # A timer's lamp is dark nearly all the time: no need to look at it fifty times a second.
-        self._moving = mode not in (indicator.OFF, indicator.TIMER) or (
+        # A timer's lamp is dark nearly all the time, and the sound-off light stands still: no need to look at either
+        # fifty times a second.
+        self._moving = mode not in (indicator.OFF, indicator.TIMER, indicator.SOUND_OFF) or (
             self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
 
     def _night(self) -> bool:
@@ -371,12 +379,15 @@ class IndicatorService:
             return indicator.ERROR
         if now < self._volume_until and mode != indicator.LISTEN:
             return indicator.VOLUME
-        if mode in (indicator.OFF, indicator.NOTIFY):
+        # A timer ticks over the sound-off light at rest, but not over an answer that is being "spoken" to nobody.
+        silent_answer = snap.state == "speaking" and not self.cfg.wakeword_only
+        if mode in (indicator.OFF, indicator.NOTIFY) or (mode == indicator.SOUND_OFF and not silent_answer):
             left = timer_remaining(snap, self._wall())
             # A waiting notification keeps the lamp until the timer's last seconds; a turn's fade is let finish.
             ending = self.mode in indicator.TURN or (
                 self.mode == indicator.OFF and self._fade_from > 0 and now - self._since < indicator.FADE_SECONDS)
-            if left is not None and (left <= indicator.TIMER_LAST_SECONDS or (mode == indicator.OFF and not ending)):
+            if left is not None and (left <= indicator.TIMER_LAST_SECONDS
+                                     or (mode in (indicator.OFF, indicator.SOUND_OFF) and not ending)):
                 return indicator.TIMER
         return mode
 

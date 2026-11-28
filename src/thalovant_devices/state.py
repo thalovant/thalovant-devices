@@ -132,6 +132,17 @@ class Snapshot:
         """In a turn: heard the wake word, thinking or speaking."""
         return self.state in ("hearing", "thinking", "speaking")
 
+    @property
+    def sound_off(self) -> bool:
+        """Nothing will be heard: the satellite's volume is muted, or at zero.
+
+        A volume the satellite has not told (a dead or stopped one, an old one) is not off. A sounding alarm is
+        heard whatever the volume says, so there is nothing to point out while one rings.
+        """
+        if self.alarm_ringing is not None and not self.alarm_paused:
+            return False
+        return self.volume_muted or self.volume_percent == 0
+
 
 DOWN = Snapshot()
 

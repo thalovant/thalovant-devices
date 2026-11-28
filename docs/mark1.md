@@ -143,6 +143,25 @@ does not show it. A temperature older than three hours is not shown. At night th
 The daemon asks the satellite's control port for the list (`GET /v1/alarms`) around each conversation and every twenty
 seconds. `mouth.timers` and `mouth.alarms` switch the two off.
 
+## Sound off
+
+While the satellite's volume is muted or 0 percent (the knob turned all the way down, "mute"; with
+`audio.master_volume`, the speaker's own level at zero), the eyes are **purple** and the mouth shows a **crossed-out
+speaker** in place of the idle face (the clock, the info pages, the smile). It is never made dark: at night it is
+dimmed as everything else is. Nothing to set; it is read again after any restart.
+
+* Turning the knob still shows the volume's bars for their moment, then the purple eyes stay.
+* Hearing and thinking look as usual. An answer that is "spoken" to nobody moves no lips: the crossed-out speaker stays,
+  and a short reply is still written once it is over (`messages.replies`).
+* Over it: a ringing alarm (heard whatever the volume says), a failure (amber, then the frown), the hub out of reach
+  (amber eyes and the offline mark), a waiting notification (the eyes blink yellow; the mouth keeps the speaker),
+  timers and alarm confirmations, scrolled messages, a weather card and a time asked for. At night an alarm that is set
+  keeps its one LED in the mouth's corner.
+* With the microphone muted too, the eyes are red (the microphone's) and the mouth shows both: shorter zipped lips and
+  the crossed-out speaker.
+
+It is the satellite's volume: muting a PipeWire sink by hand, without `audio.master_volume`, is not seen.
+
 ## Muting the microphone
 
 `sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's PipeWire capture nodes (kept across restarts, with

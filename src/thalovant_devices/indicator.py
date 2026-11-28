@@ -17,11 +17,14 @@ done on the Thalovant satellite's state file instead, and shared by both devices
              notification keeps the lamp until those last seconds)
     muted    the microphone is off (the main button was held): a solid light, red on an RGB lamp,
              through everything but a ringing alarm
+    soundoff nothing will be heard (the volume is muted, or at zero): a steady dim light, purple on
+             an RGB lamp, for as long as that lasts. It is what a lamp shows instead of being dark,
+             and while an answer is "spoken" to nobody; every other signal shows over it
 
 `listen`, `think` and `speak` are one turn: the lamp is on from the wake word to its end (with
 `wakeword_only`, only while the satellite is *listening*). With `pulse: false` all three are
 steady and nothing fades. `alarm`, `offline` and `notify` are `extras`; with `extras: false` the
-lamp does only what the OVOS plugins did.
+lamp does only what the OVOS plugins did, and says when the microphone or the sound is off.
 
 Every pattern is counted from the moment its mode began, so a pulse always starts at full
 brightness instead of wherever the clock happened to be. Brightness here is what the eye sees,
@@ -42,9 +45,10 @@ from .state import Snapshot
 OFF, LISTEN, THINK, SPEAK = "off", "listen", "think", "speak"
 ALARM, OFFLINE, NOTIFY, MUTED = "alarm", "offline", "notify", "muted"
 STARTING, ERROR, VOLUME, TIMER = "starting", "error", "volume", "timer"
+SOUND_OFF = "soundoff"
 #: Signals nobody needs bright at night, and how bright (as the eye sees it) night dimming still leaves them: under
 #: this a single LED's blink is hardly there.
-QUIET_AT_NIGHT = (STARTING, OFFLINE, NOTIFY, TIMER)
+QUIET_AT_NIGHT = (STARTING, OFFLINE, NOTIFY, TIMER, SOUND_OFF)
 NIGHT_FLOOR = 0.25
 #: The modes of one turn, from the wake word to the end of the answer.
 TURN = (LISTEN, THINK, SPEAK)
@@ -89,6 +93,9 @@ CROSSFADE_SECONDS = 0.18
 WAKE_FLASH_SECONDS = 0.25
 #: The solid light of a muted microphone.
 MUTED_BRIGHTNESS = 1.0
+#: The steady light that says the sound is off: plainly lit, and plainly not the muted microphone's full light (as the
+#: eye sees it; a single LED is given 13 % of its power).
+SOUND_OFF_BRIGHTNESS = 0.4
 #: An LED given half the power looks much more than half as bright; this undoes it.
 GAMMA = 2.2
 
@@ -102,16 +109,18 @@ def mode_for(snap: Snapshot, *, wakeword_only: bool, extras: bool, muted: bool =
     if snap.state == "hearing":
         return LISTEN
     if snap.state in ("thinking", "speaking") and not wakeword_only:
-        return THINK if snap.state == "thinking" else SPEAK
-    if not extras:
-        return OFF
-    if snap.state == "starting":
-        return STARTING                  # models are loading: the hub is not connected yet, and that is no outage
-    if snap.state == "down" or snap.hub_connected is False:
-        return OFFLINE
-    if snap.unread > 0:
-        return NOTIFY
-    return OFF
+        if snap.state == "thinking":
+            return THINK
+        return SOUND_OFF if snap.sound_off else SPEAK       # an answer nobody hears is not shown as one
+    if extras:
+        if snap.state == "starting":
+            return STARTING              # models are loading: the hub is not connected yet, and that is no outage
+        if snap.state == "down" or snap.hub_connected is False:
+            return OFFLINE
+        if snap.unread > 0:
+            return NOTIFY
+    # Where the lamp would be dark. (A mute like the microphone's, so it does not depend on `extras`.)
+    return SOUND_OFF if snap.sound_off else OFF
 
 
 def _wave(t: float, period: float, low: float, high: float) -> float:
@@ -132,6 +141,8 @@ def brightness(mode: str, t: float, *, pulse: bool, fade_from: float = 0.0) -> f
         return _wave(t, SPEAK_SECONDS, SPEAK_LOW, 1.0) if pulse else 1.0
     if mode == MUTED:
         return MUTED_BRIGHTNESS
+    if mode == SOUND_OFF:
+        return SOUND_OFF_BRIGHTNESS
     if mode == ALARM:
         return 1.0 if int(t / ALARM_HALF_PERIOD) % 2 == 0 else 0.0
     if mode == OFFLINE:
@@ -177,6 +188,7 @@ def night_share(peak: float, night: float) -> float:
 def peak(mode: str, *, urgent: bool = False) -> float:
     """The brightest a quiet signal gets by day."""
     return {STARTING: STARTING_RANGE[1], OFFLINE: OFFLINE_BRIGHTNESS, NOTIFY: NOTIFY_BRIGHTNESS,
+            SOUND_OFF: SOUND_OFF_BRIGHTNESS,
             TIMER: TIMER_LAST_BRIGHTNESS if urgent else TIMER_BRIGHTNESS}.get(mode, 1.0)
 
 
@@ -197,3 +209,5 @@ VOLUME_RGB: Tuple[int, int, int] = (255, 255, 255)
 TIMER_RGB: Tuple[int, int, int] = (0, 160, 255)
 WAKE_RGB: Tuple[int, int, int] = (255, 255, 255)
 MUTED_RGB: Tuple[int, int, int] = (255, 0, 0)
+#: Purple, towards magenta: not the microphone's red, and not the violet of the Mark 1's thinking eyes.
+SOUND_OFF_RGB: Tuple[int, int, int] = (180, 0, 200)
