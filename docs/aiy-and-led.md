@@ -9,7 +9,7 @@
 | speaking | moving with the sound, bright on the loud parts, dim in the gaps (teal on the Bonnet: `speaking_color`); without the satellite's speech timeline a slow breath |
 | waiting | off, after a 0.4 s fade |
 | muted (the button held for 3 s) | solid, red on the Bonnet, until held again (an alarm still blinks) |
-| silent: the volume is muted or at zero | a steady dim light, purple on the Bonnet, for as long as that lasts ([sound off](#sound-off)) |
+| silent: the volume is muted or at zero | a steady dim light, purple on the Bonnet, for as long as that lasts; other signals blink over it ([sound off](#sound-off)) |
 | ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
 | out of reach: the hub is down, or the satellite is (`extras`) | two short blinks every eight seconds, amber on the Bonnet (one flash with Google's own driver, `aiy.sysfs`) |
 | holding an unread notification (`extras`) | blinking, 0.6 s lit and 0.6 s dark, yellow on the Bonnet |
@@ -50,9 +50,17 @@ purple on the Bonnet; the muted microphone's is the full light.
 * It is also what shows while an answer is "spoken": nobody hears it, so there is no speaking breath. Hearing and
   thinking look as usual.
 * A ringing alarm comes first (it is heard whatever the volume says), then the muted microphone, whose light is the only
-  one there is. The failure blinks, the offline blink, a waiting notification, a running timer and the starting breath
-  take the lamp from it for as long as they show.
-* A change of volume is shown for its moment, then the lamp stays.
+  one there is.
+* **The other signals blink over it, and it fills their gaps**, so it is there however long they last: a waiting
+  notification, a running timer's ticks, the hub out of reach and a failed request keep their own colour and rhythm,
+  with the sound-off light where the lamp would be dark between two blinks (purple between yellow, blue, amber or red
+  on the Bonnet). On a one-colour LED a blink over the glow is at least twice as bright as the glow as the eye sees it
+  (4.6 times the power): by day 80 % (a timer's tick and the offline blink are brighter than usual: at their own
+  brightness the tick, 45 %, would be lost in the 40 % glow), at night 50 % over a 25 % glow. With
+  `night_brightness: 0` the offline, notification and timer blinks stay off at night, and the light is steady.
+  On Google's own driver (`aiy.sysfs`) the daemon times these blinks itself, the chip's patterns being unable to blink
+  one colour over another: the hub-out-of-reach blink is then the double one, not the chip's single flash.
+* The starting breath and the moment that shows a new volume have the lamp to themselves.
 * It needs no setting, and is read again after any restart. A satellite that does not report its volume, or is not
   running, shows nothing of it.
 * It is the satellite's volume. Muting a sink the satellite does not treat as its volume (a `wpctl set-mute` by hand,

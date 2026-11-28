@@ -19,7 +19,8 @@ done on the Thalovant satellite's state file instead, and shared by both devices
              through everything but a ringing alarm
     soundoff nothing will be heard (the volume is muted, or at zero): a steady dim light, purple on
              an RGB lamp, for as long as that lasts. It is what a lamp shows instead of being dark,
-             and while an answer is "spoken" to nobody; every other signal shows over it
+             and while an answer is "spoken" to nobody. `offline`, `notify`, `timer` and `error`
+             keep their colour and rhythm and blink over it: it fills the time between their blinks
 
 `listen`, `think` and `speak` are one turn: the lamp is on from the wake word to its end (with
 `wakeword_only`, only while the satellite is *listening*). With `pulse: false` all three are
@@ -96,6 +97,11 @@ MUTED_BRIGHTNESS = 1.0
 #: The steady light that says the sound is off: plainly lit, and plainly not the muted microphone's full light (as the
 #: eye sees it; a single LED is given 13 % of its power).
 SOUND_OFF_BRIGHTNESS = 0.4
+#: The signals that blink over that light while the sound is off: it shows where they would be dark.
+OVER_SOUND_OFF = (OFFLINE, NOTIFY, TIMER, ERROR)
+#: On a lamp of one colour a blink over it is at least this many times as bright as the light (as the eye sees it:
+#: 4.6 times the power), or a timer's faint tick, and at night every blink, would be lost in it.
+SIGNAL_OVER_GLOW = 2.0
 #: An LED given half the power looks much more than half as bright; this undoes it.
 GAMMA = 2.2
 

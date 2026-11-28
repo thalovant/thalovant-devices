@@ -4,9 +4,12 @@ thalovant-devices (0.13.0) unstable; urgency=medium
     zero): purple eyes and a crossed-out speaker on the Mark 1, a steady dim
     light, purple on the Voice Bonnet, on the lamps.  With the microphone muted
     too the Mark 1 shows both.  A ringing alarm and the muted microphone come
-    first; failures, the hub out of reach, notifications and timers still show.
-    Night dimming applies to it but never makes it dark.  The faceplate's
-    firmware is unchanged.
+    first.  A notification, a timer, the hub out of reach and a failure keep
+    their colour and rhythm without hiding it: on the lamps it fills the gaps
+    between their blinks; on the Mark 1 the offline mark has the speaker beside
+    it, a notification blinks with purple between, and eyes whose mouth is busy
+    take turns with purple.  Night dimming applies to it but never makes it
+    dark.  The faceplate's firmware is unchanged.
 
  -- Thalovant <gaetan.trellu@gmail.com>  Sat, 28 Nov 2026 08:45:00 -0500
 

@@ -38,6 +38,9 @@ Rgb = Tuple[int, int, int]
 class PwmLamp:
     """A single LED on a GPIO pin, dimmed by software PWM (gpiozero)."""
 
+    #: Brightness is all it has to tell one thing from another.
+    one_colour = True
+
     def __init__(self, device: Any, *, brightness: float = 1.0) -> None:
         self.device = device
         self.scale = max(0.0, min(1.0, float(brightness)))
@@ -51,7 +54,7 @@ class PwmLamp:
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> None:
         if level is None:
             level = indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
         value = round(indicator.duty(level) * self.scale, 3)
@@ -83,17 +86,29 @@ class RgbLamp:
         k = self.scale * factor * self._dim
         return (int(rgb[0] * k), int(rgb[1] * k), int(rgb[2] * k))
 
+    def _signal(self, mode: str, urgent: bool) -> Rgb:
+        """A blinking signal's colour at the strength this lamp gives it."""
+        rgb, strength = {indicator.OFFLINE: (indicator.OFFLINE_RGB, 0.5),
+                         indicator.NOTIFY: (indicator.NOTIFY_RGB, indicator.duty(indicator.NOTIFY_BRIGHTNESS)),
+                         indicator.TIMER: (indicator.TIMER_RGB, 0.9 if urgent else 0.3),
+                         indicator.ERROR: (indicator.ERROR_RGB, 1.0)}[mode]
+        return self._scaled(rgb, strength)
+
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> None:
         # The chip makes its own patterns, so `t`, `fade_from` and `tint` say nothing here, and `level` only for the
-        # volume. Night (`dim`) and a timer's last seconds (`urgent`) are patterns of their own.
+        # volume. Night (`dim`) and a timer's last seconds (`urgent`) are patterns of their own. `steady`: the caller
+        # keeps the signal's rhythm itself (it blinks over the sound-off light, which the chip's patterns cannot), so
+        # the colour is simply lit.
         key = (mode, pulse, color, round(level, 2) if mode == indicator.VOLUME and level is not None else None,
-               round(dim, 3), urgent)
+               round(dim, 3), urgent, steady)
         if key == self._mode:
             return
         self._dim = indicator.duty(dim)
-        if mode in indicator.TURN:
+        if steady:
+            ok = self.driver.apply(None, self._signal(mode, urgent), ktd202x.ON)
+        elif mode in indicator.TURN:
             own = {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color}.get(mode, color)
             if pulse and mode != indicator.LISTEN:
                 period = indicator.THINK_SECONDS if mode == indicator.THINK else indicator.SPEAK_SECONDS
@@ -104,7 +119,7 @@ class RgbLamp:
             ok = self.driver.apply(ktd202x.blink(500), self._scaled(indicator.ALARM_RGB), ktd202x.PATTERN)
         elif mode == indicator.OFFLINE:
             # One short flash every eight seconds: the driver's longest period cannot do the satellite's double blink.
-            ok = self.driver.apply(ktd202x.pattern_command(8000, 0.016), self._scaled(indicator.OFFLINE_RGB, 0.5), ktd202x.PATTERN)
+            ok = self.driver.apply(ktd202x.pattern_command(8000, 0.016), self._signal(mode, urgent), ktd202x.PATTERN)
         elif mode == indicator.MUTED:
             ok = self.driver.apply(None, self._scaled(indicator.MUTED_RGB, indicator.MUTED_BRIGHTNESS), ktd202x.ON)
         elif mode == indicator.SOUND_OFF:
@@ -114,16 +129,16 @@ class RgbLamp:
             ok = self.driver.apply(ktd202x.breathe(indicator.STARTING_SECONDS * 1000),
                                    self._scaled(indicator.STARTING_RGB, 0.3), ktd202x.PATTERN)
         elif mode == indicator.ERROR:
-            ok = self.driver.apply(ktd202x.blink(indicator.ERROR_BLINK * 2000), self._scaled(indicator.ERROR_RGB), ktd202x.PATTERN)
+            ok = self.driver.apply(ktd202x.blink(indicator.ERROR_BLINK * 2000), self._signal(mode, urgent), ktd202x.PATTERN)
         elif mode == indicator.VOLUME:
             ok = self.driver.apply(None, self._scaled(indicator.VOLUME_RGB, indicator.duty(level or 0.0)), ktd202x.ON)
         elif mode == indicator.TIMER:
-            period, share, strength = (1.0, 0.12, 0.9) if urgent else (indicator.TIMER_EVERY, 0.025, 0.3)
-            ok = self.driver.apply(ktd202x.pattern_command(period * 1000, share),
-                                   self._scaled(indicator.TIMER_RGB, strength), ktd202x.PATTERN)
+            period, share = (1.0, 0.12) if urgent else (indicator.TIMER_EVERY, 0.025)
+            ok = self.driver.apply(ktd202x.pattern_command(period * 1000, share), self._signal(mode, urgent),
+                                   ktd202x.PATTERN)
         elif mode == indicator.NOTIFY:
-            ok = self.driver.apply(ktd202x.blink(indicator.NOTIFY_HALF_PERIOD * 2000),
-                                   self._scaled(indicator.NOTIFY_RGB, indicator.duty(indicator.NOTIFY_BRIGHTNESS)), ktd202x.PATTERN)
+            ok = self.driver.apply(ktd202x.blink(indicator.NOTIFY_HALF_PERIOD * 2000), self._signal(mode, urgent),
+                                   ktd202x.PATTERN)
         else:
             ok = self.driver.off()
         # A write the chip did not take (an I2C hiccup) is tried again on the next pass, not forgotten.
@@ -180,7 +195,7 @@ class MulticolorLamp:
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> None:
         seen = level if level is not None else indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
         level = int(round(indicator.duty(seen) * self.scale * self.maximum))
         if level <= 0:
@@ -312,24 +327,36 @@ class IndicatorService:
         if mode == indicator.TIMER:
             left = timer_remaining(snap, self._wall()) or 0.0
             level, urgent = indicator.timer_brightness(left), left <= indicator.TIMER_LAST_SECONDS
+        # While the sound is off, the signals that blink do it over the sound-off light: `shown` is what the lamp is
+        # told for this instant, the signal while it blinks and the light in between. (`mode` stays the signal.)
+        shown, over = mode, False
+        if snap.sound_off and mode in indicator.OVER_SOUND_OFF:
+            blink = level if level is not None else indicator.brightness(mode, now - self._since, pulse=self.cfg.pulse)
+            if blink > 0.0 and self._dim(mode, urgent) > 0.0:        # (0: switched off at night)
+                level, over = blink, True
+            else:
+                shown, level, urgent = indicator.SOUND_OFF, None, False
         # `level` stays None where the lamp can work out its own pattern; what changes it is worked out here.
-        quiet = mode in indicator.QUIET_AT_NIGHT and self._night()
-        seen = level if level is not None else indicator.brightness(mode, now - self._since, pulse=self.cfg.pulse,
+        quiet = shown in indicator.QUIET_AT_NIGHT and self._night()
+        seen = level if level is not None else indicator.brightness(shown, now - self._since, pulse=self.cfg.pulse,
                                                                    fade_from=self._fade_from)
-        dim = 1.0
+        dim = self._dim(shown, urgent)
         if quiet:
-            night = float(getattr(self.cfg, "night_brightness", 1.0))
-            if mode == indicator.SOUND_OFF:
-                night = max(night, 0.01)         # dimmed with the others, but never dark: it is a mute
-            dim = indicator.night_share(indicator.peak(mode, urgent=urgent), night)
             level = seen = seen * dim
+        if over:
+            if getattr(self.lamp, "one_colour", False):
+                glow = indicator.SOUND_OFF_BRIGHTNESS * self._dim(indicator.SOUND_OFF)
+                seen = max(seen, indicator.SIGNAL_OVER_GLOW * glow)
+            level = seen
         extra: dict = {}
+        if over:
+            extra["steady"] = True
         if dim < 1.0:
             extra["dim"] = dim
         if urgent:
             extra["urgent"] = True
         colour_of = getattr(self.lamp, "colour_of", None)
-        tint = colour_of(mode, color) if colour_of is not None else None
+        tint = colour_of(shown, color) if colour_of is not None else None
         if self._blend is not None:
             share = (now - self._since) / self._blend_seconds
             if share >= 1.0:
@@ -339,12 +366,12 @@ class IndicatorService:
                 level = seen = from_level + (seen - from_level) * share
                 if tint is not None:
                     tint = tuple(int(round(a + (b - a) * share)) for a, b in zip(from_colour, tint))
-        if tint is not None and mode != indicator.OFF:
+        if tint is not None and shown != indicator.OFF:
             extra["tint"] = tint
             self._last = (seen, tint)
         else:
             self._last = (seen, color)
-        self.lamp.show(mode, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from, level=level, **extra)
+        self.lamp.show(shown, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from, level=level, **extra)
         # A timer's lamp is dark nearly all the time, and the sound-off light stands still: no need to look at either
         # fifty times a second.
         self._moving = mode not in (indicator.OFF, indicator.TIMER, indicator.SOUND_OFF) or (
@@ -355,6 +382,15 @@ class IndicatorService:
         if start is None or end is None:
             return False
         return in_night(self._local(), start, end)
+
+    def _dim(self, mode: str, urgent: bool = False) -> float:
+        """The share of its brightness `mode` keeps at this hour: 1.0 by day, and for what night leaves alone."""
+        if mode not in indicator.QUIET_AT_NIGHT or not self._night():
+            return 1.0
+        night = float(getattr(self.cfg, "night_brightness", 1.0))
+        if mode == indicator.SOUND_OFF:
+            night = max(night, 0.01)             # dimmed with the others, but never dark: it is a mute
+        return indicator.night_share(indicator.peak(mode, urgent=urgent), night)
 
     def _signals(self, snap: Snapshot, mode: str, now: float) -> str:
         """The passing signals: a request that failed, a volume just changed, a timer running."""

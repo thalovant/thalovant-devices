@@ -1,6 +1,7 @@
 """A speaker that is off (volume muted, or at zero) says so, for as long as it is.
 
-The lamps and the Mark 1 are tested apart, rule by rule: what the sound-off look replaces, and what shows over it.
+The lamps and the Mark 1 are tested apart, rule by rule: what the sound-off look replaces, what has the lamp to
+itself, and the signals that blink over it without hiding it.
 """
 
 import json
@@ -300,6 +301,178 @@ class LampServiceTests(unittest.TestCase):
         self.assertAlmostEqual(device.value, indicator.duty(indicator.SOUND_OFF_BRIGHTNESS), places=3)
 
 
+DAY, NIGHT = datetime(2026, 11, 28, 14, 0), datetime(2026, 11, 28, 23, 0)
+#: name -> what the satellite says, and how long a look at it takes.
+SIGNALS = {
+    "offline": ({"hub": NO_HUB}, 16.0),
+    "notify": ({"notifications": UNREAD}, 4.8),
+    "timer": ({"alarms": timer(120.0)}, 12.0),
+    "timer's end": ({"alarms": timer(9.5)}, 9.0),
+    "error": ({}, indicator.ERROR_SECONDS),
+}
+MODE_OF = {"offline": indicator.OFFLINE, "notify": indicator.NOTIFY, "timer": indicator.TIMER,
+           "timer's end": indicator.TIMER, "error": indicator.ERROR}
+STEP = 0.02
+
+
+class RegisterDriver:
+    """Google's driver, as far as `RgbLamp` uses it: what the chip was last told."""
+
+    def __init__(self):
+        self.now, self.writes = None, []
+
+    def apply(self, pattern, rgb, lit_state):
+        told = (pattern, tuple(rgb), lit_state)
+        if told != self.now:
+            self.writes.append(told)
+        self.now = told
+        return True
+
+    def off(self):
+        self.now = (None, (0, 0, 0), ktd202x.OFF)
+        return True
+
+
+class SignalsOverTheLightTests(unittest.TestCase):
+    """A notification, a timer's ticks, a hub out of reach and a failure keep their colour and rhythm while the sound
+    is off, and the sound-off light fills the time between their blinks: on every kind of lamp, by day and night."""
+
+    def watch(self, name, lamp, read, off=True, local=DAY, mute=None, **aiy):
+        """What the lamp reads at every instant of `name`'s signal."""
+        extra, seconds = SIGNALS[name]
+        cfg, problems = config.validate({"aiy": aiy})
+        self.assertEqual(problems, [])
+        wall = [1000.0]
+        service = lamps.IndicatorService(cfg.aiy, lamp, Path("/nowhere/s"), Path("/nowhere/c"), actions=Actions(),
+                                         wall=lambda: wall[0], local_time=lambda: local)
+        service.mute = mute
+        if name == "error":
+            service.tick(snap(off=off, errors=0), 99.0)
+            extra = {"errors": 1}
+        seen = []
+        for step in range(int(round(seconds / STEP))):
+            wall[0] = 1000.0 + step * STEP
+            service.tick(snap(off=off, **extra), 100.0 + step * STEP + 1e-6)
+            self.assertEqual(service.mode, indicator.MUTED if mute else MODE_OF[name], (name, step))
+            seen.append(read())
+        return seen
+
+    def single(self, name, **kwargs):
+        device = Device()
+        return self.watch(name, lamps.PwmLamp(device), lambda: device.value, **kwargs)
+
+    def multicolor(self, name, **kwargs):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for part, text in (("multi_index", "red green blue\n"), ("max_brightness", "192\n"),
+                               ("multi_intensity", "0 0 0\n"), ("brightness", "0\n")):
+                (folder / part).write_text(text)
+
+            def read():
+                colour = tuple(int(v) for v in (folder / "multi_intensity").read_text().split())
+                return colour, int((folder / "brightness").read_text())
+
+            return self.watch(name, lamps.MulticolorLamp(str(folder)), read, **kwargs)
+
+    def test_a_single_lamp_glows_between_the_blinks_which_stand_well_clear_of_the_glow(self):
+        for local in (DAY, NIGHT):
+            quiet_night = local == NIGHT
+            for name in SIGNALS:
+                plain = self.single(name, off=False, local=local)
+                over = self.single(name, local=local)
+                share = 1.0 if not quiet_night else indicator.night_share(indicator.SOUND_OFF_BRIGHTNESS, 0.35)
+                glow = round(indicator.duty(indicator.SOUND_OFF_BRIGHTNESS * share), 3)
+                self.assertEqual(min(over), glow, (name, local.hour))                      # never dark
+                # The same rhythm: lit above the glow exactly when the signal is lit without it.
+                self.assertEqual([v > glow for v in over], [v > 0 for v in plain], (name, local.hour))
+                blinks = [v for v in over if v > glow]
+                self.assertTrue(blinks, (name, local.hour))
+                self.assertGreaterEqual(min(blinks), 4 * glow, (name, local.hour, glow))   # and not lost in it
+                self.assertTrue(all(b >= p for b, p in zip(over, plain) if p > 0), name)
+
+    def test_the_offline_double_blink_and_the_timers_ticks_can_be_counted(self):
+        def blinks(values):
+            lit_now = [v > min(values) for v in values]
+            return sum(1 for before, after in zip([False] + lit_now, lit_now) if after and not before)
+
+        for local in (DAY, NIGHT):
+            self.assertEqual(blinks(self.single("offline", local=local)), 4)               # twice in each 8 s
+            self.assertEqual(blinks(self.single("timer", local=local)),
+                             blinks(self.single("timer", local=local, off=False)))
+            self.assertGreaterEqual(blinks(self.single("timer's end", local=local)), 9)    # every second
+
+    def test_the_multicolor_bonnet_blinks_each_signals_colour_with_purple_between(self):
+        purple = indicator.SOUND_OFF_RGB
+        colours = {"offline": indicator.OFFLINE_RGB, "notify": indicator.NOTIFY_RGB, "timer": indicator.TIMER_RGB,
+                   "timer's end": indicator.TIMER_RGB, "error": indicator.ERROR_RGB}
+        for local in (DAY, NIGHT):
+            for name in SIGNALS:
+                plain = self.multicolor(name, off=False, local=local)
+                over = self.multicolor(name, local=local)
+                self.assertTrue(all(level > 0 for _, level in over), (name, local.hour))
+                self.assertEqual({colour for colour, _ in over}, {purple, colours[name]}, name)
+                self.assertEqual([colour == colours[name] for colour, _ in over], [level > 0 for _, level in plain],
+                                 (name, local.hour))
+                self.assertEqual([level for colour, level in over if colour != purple],
+                                 [level for _, level in plain if level > 0], name)         # its own brightness
+
+    def test_googles_driver_is_told_the_colour_and_then_purple_again(self):
+        purple_hue = lambda rgb: rgb[1] == 0 and rgb[0] > 0 and rgb[2] > 0
+        for local in (DAY, NIGHT):
+            for name in SIGNALS:
+                driver = RegisterDriver()
+                over = self.watch(name, lamps.RgbLamp(driver), lambda: driver.now, local=local)
+                lit_alone = [v > 0 for v in self.single(name, off=False, local=local)]
+                self.assertTrue(all(pattern is None and state_ == ktd202x.ON and sum(rgb) > 0
+                                    for pattern, rgb, state_ in over), (name, driver.writes[:4]))
+                self.assertEqual([not purple_hue(rgb) for _, rgb, _ in over], lit_alone, (name, local.hour))
+                edges = sum(1 for a, b in zip(lit_alone, lit_alone[1:]) if a != b)
+                self.assertLessEqual(len(driver.writes), edges + 2, name)                  # written only on a change
+
+    def test_the_chips_own_pattern_comes_back_with_the_sound(self):
+        # (A volume that stops being known brings the signal back with no volume change to show in between.)
+        driver = RegisterDriver()
+        cfg, _ = config.validate({"aiy": {}})
+        service = lamps.IndicatorService(cfg.aiy, lamps.RgbLamp(driver), Path("/nowhere/s"), Path("/nowhere/c"),
+                                         actions=Actions(), local_time=lambda: DAY)
+        unknown = dict(volume={}, notifications=UNREAD)
+        for now, extra, off, told in ((1.0, unknown, False, (ktd202x.blink(1200), ktd202x.PATTERN)),
+                                      (1.1, {"notifications": UNREAD}, True, (None, ktd202x.ON)),
+                                      (1.2, unknown, False, (ktd202x.blink(1200), ktd202x.PATTERN)),
+                                      (9.0, {"notifications": UNREAD}, True, (None, ktd202x.ON)),
+                                      (9.1, {"notifications": UNREAD, "volume": ON}, False, None),      # the volume shows
+                                      (20.0, {"notifications": UNREAD, "volume": ON}, False,
+                                       (ktd202x.blink(1200), ktd202x.PATTERN))):
+            service.tick(snap(off=off, **extra), now)
+            if told is not None:
+                self.assertEqual((driver.now[0], driver.now[2]), told, now)
+
+    def test_signals_switched_off_at_night_leave_the_light_steady(self):
+        for name in ("offline", "notify", "timer", "timer's end"):
+            over = self.single(name, local=NIGHT, night_brightness=0.0)
+            self.assertEqual(set(over), {round(indicator.duty(indicator.NIGHT_FLOOR), 3)}, name)
+        self.assertGreater(len(set(self.single("error", local=NIGHT, night_brightness=0.0))), 1)   # not a quiet one
+
+    def test_the_muted_microphone_still_has_the_lamp_through_every_signal(self):
+        for name in SIGNALS:
+            self.assertEqual(set(self.single(name, mute=Mute())), {1.0}, name)
+
+    def test_a_ringing_alarm_looks_the_same_with_the_sound_off(self):
+        seen = []
+        for off in (True, False):
+            device = Device()
+            cfg, _ = config.validate({"aiy": {}})
+            service = lamps.IndicatorService(cfg.aiy, lamps.PwmLamp(device), Path("/nowhere/s"), Path("/nowhere/c"),
+                                             actions=Actions(), local_time=lambda: DAY)
+            values = []
+            for step in range(100):
+                service.tick(snap("speaking", off=off, alarms=RINGING, notifications=UNREAD), 1.0 + step * STEP)
+                values.append(device.value)
+            seen.append(values)
+        self.assertEqual(seen[0], seen[1])
+        self.assertEqual(set(seen[0]), {0.0, 1.0})
+
+
 PURPLE = pack(indicator.SOUND_OFF_RGB)
 
 
@@ -426,53 +599,169 @@ class Mark1Tests(unittest.TestCase):
         self.run_off(b, 12.0)
         self.assert_sound_off(b)
 
-    def test_offline_and_down_show_over_it(self):
+    def watch(self, b, seconds, state_name="listening", off=True, **extra):
+        """Every colour the eyes were told, in order, and every picture the mouth showed."""
+        if off:
+            extra.setdefault("volume", dict(KNOB_AT_ZERO))
+        else:
+            extra.setdefault("volume", dict(ON))
+        snapshot = b.snap(state_name, **extra)
+        colours, mouths = [], []
+        for _ in range(int(round(seconds / 0.05))):
+            b.advance(0.05, snapshot)
+            if not colours or colours[-1] != b.arduino.eyes.color:
+                colours.append(b.arduino.eyes.color)
+            mouths.append(b.mouth())
+        return colours, mouths
+
+    def assert_takes_turns(self, colours, signal, at_least=6):
+        """`signal` and purple, one after the other, never dark."""
+        self.assertEqual(set(colours[1:]), {pack(signal), PURPLE}, colours)
+        self.assertGreaterEqual(len(colours), at_least, colours)
+
+    def timers(self, b, left, **extra):
+        return dict(extra, alarms=timer(left, b.local.timestamp()))
+
+    def test_offline_keeps_its_amber_eyes_and_mark_with_the_speaker_beside_it(self):
+        for local in (datetime(2026, 11, 22, 14, 30), datetime(2026, 11, 22, 23, 30)):
+            for idle in ("blank", "clock", "info"):
+                b = self.bench({"mouth": {"idle": idle}}, local=local)
+                self.run_off(b, hub=NO_HUB)
+                colours, mouths = self.watch(b, 30.0, hub=NO_HUB)
+                self.assertEqual(colours, [pack(d.AMBER)], (idle, local.hour))              # steady, as ever
+                self.assertEqual({tuple(m) for m in mouths}, {tuple(icon("offline_soundoff"))}, idle)
         b = self.bench()
-        self.run_off(b, hub=NO_HUB)
-        self.assert_sound_off(b, eyes=pack(d.AMBER), mouth="offline")
+        self.watch(b, 3.0, off=False, hub=NO_HUB)
+        self.assertEqual(b.mouth(), icon("offline"))                                        # with the sound on
+
+    def test_a_satellite_that_is_down_says_nothing_of_its_speaker(self):
+        b = self.bench()
         b.t += 200
         b.director.started -= 200
         self.run_off(b, 3.0, "down")
         self.assertEqual(b.arduino.eyes.color, pack(d.AMBER))
         self.assertEqual(b.mouth(), icon("warning"))
 
-    def test_a_waiting_notification_keeps_the_eyes_and_the_mouth_still_says_the_sound_is_off(self):
-        for idle in ("blank", "info"):
-            b = self.bench({"mouth": {"idle": idle}})
-            self.run_off(b)
-            colours = set()
-            snapshot = self.off(b, notifications=UNREAD)
-            for _ in range(30):
-                b.advance(0.1, snapshot)
-                colours |= b.eye_colours()
-            self.assertIn(pack(d.YELLOW), colours)
-            self.assertNotIn(PURPLE, colours - {pack(d.YELLOW), 0})
-            self.assertEqual(b.mouth(), icon("soundoff"), idle)
+    def test_a_waiting_notification_blinks_yellow_with_purple_between(self):
+        for version in ("1.4.2", "1.6.0"):
+            for idle in ("blank", "info"):
+                b = self.bench({"mouth": {"idle": idle}})
+                b.director.handle("boot", protocol.Event(protocol.BOOT, version), b.t)
+                self.run_off(b)
+                b.link.sent.clear()
+                colours, mouths = self.watch(b, 6.0, notifications=UNREAD)
+                self.assert_takes_turns(colours, d.YELLOW, 9)                               # every 0.6 s
+                self.assertEqual(tuple(mouths[-1]), tuple(icon("soundoff")), (version, idle))
+                self.assertFalse([l for l in b.link.sent if l.startswith("eyes.flash")], version)
+                colours, _ = self.watch(b, 3.0, notifications={"count": 1, "unread": 0, "items": []})
+                self.assertEqual(colours[-1:], [PURPLE])
+                self.assertLessEqual(len(colours), 2)                                       # read: steady
 
-    def test_a_failed_request_frowns_over_it(self):
+    def test_the_faceplate_blinks_by_itself_again_when_the_sound_comes_back(self):
+        b = self.bench()
+        b.director.handle("boot", protocol.Event(protocol.BOOT, "1.6.0"), b.t)
+        flash = protocol.eyes_flash(d.YELLOW, int(d.NOTIFY_HALF_PERIOD * 1000))
+        self.watch(b, 3.0, off=False, notifications=UNREAD)
+        self.assertIn(flash, b.link.sent)
+        b.link.sent.clear()
+        colours, _ = self.watch(b, 6.0, notifications=UNREAD)                               # off: run from here
+        self.assertIn(PURPLE, colours)
+        self.assertNotIn(flash, b.link.sent)
+        b.link.sent.clear()
+        self.watch(b, 6.0, off=False, notifications=UNREAD)                                 # on: the faceplate's again
+        self.assertEqual([l for l in b.link.sent if l.startswith(("eyes.color", "eyes.flash"))][-1], flash)
+        self.assertEqual(b.link.sent.count(flash), 1)
+        self.watch(b, 3.0, notifications=UNREAD)
+        b.link.sent.clear()
+        # A volume that stops being known ends it too, with no volume bar in between.
+        b.advance(3.0, b.snap("listening", volume={}, notifications=UNREAD))
+        self.assertEqual([l for l in b.link.sent if l.startswith(("eyes.color", "eyes.flash"))][-1], flash)
+
+    def test_with_the_sound_on_every_signal_looks_as_it_did(self):
+        b = self.bench()
+        wall = b.local.timestamp()
+        for extra in (dict(notifications=UNREAD), dict(hub=NO_HUB), dict(alarms=timer(8.0, wall)),
+                      dict(hub=NO_HUB, alarms=timer(300.0, wall))):
+            colours, _ = self.watch(b, 4.0, off=False, **extra)
+            self.assertNotIn(PURPLE, colours, extra)
+
+    def test_a_failed_request_frowns_while_the_eyes_take_turns(self):
         b = self.bench()
         self.run_off(b, errors=0)
         self.run_off(b, 1.0, "thinking", errors=1)
-        self.run_off(b, 1.0, errors=1)
-        self.assert_sound_off(b, eyes=pack(d.AMBER), mouth="frown")
+        colours, mouths = self.watch(b, 2.0, errors=1)
+        self.assertEqual(tuple(mouths[-1]), tuple(icon("frown")))
+        self.assert_takes_turns(colours, d.AMBER, 3)
         self.run_off(b, d.FROWN_SECONDS + 1.0, errors=1)
         self.assert_sound_off(b)
 
-    def test_a_timer_shows_over_it(self):
-        b = self.bench(local=datetime(2026, 11, 22, 14, 30, 0))
-        wall = b.local.timestamp()
-        self.run_off(b, alarms=timer(8.0, wall))
-        self.assertEqual(b.eye_colours(), {pack(d.AMBER)})
-        self.assertNotEqual(b.mouth(), icon("soundoff"))
+    def test_hearing_and_thinking_stay_as_they_are_whatever_waits(self):
         b = self.bench()
-        self.run_off(b, alarms=timer(3000.0, wall))                     # a long one takes turns with the mark
-        seen = set()
-        for _ in range(100):
-            b.advance(0.5)
-            seen.add(tuple(b.mouth()))
-        self.assertIn(tuple(icon("soundoff")), seen)
-        self.assertGreater(len(seen), 1)
-        self.assertEqual(b.eye_colours(), {PURPLE})
+        self.run_off(b, errors=0)
+        for state_name, colour in (("hearing", d.CYAN), ("thinking", d.VIOLET)):
+            colours, _ = self.watch(b, 2.0, state_name, hub=NO_HUB, notifications=UNREAD, errors=0)
+            self.assertEqual(colours[-1], pack(colour))
+            self.assertNotIn(PURPLE, colours[1:])
+        colours, _ = self.watch(b, 2.0, "thinking", errors=1)                               # the apology's amber
+        self.assertEqual(colours[-1:], [pack(d.AMBER)])
+        self.assertNotIn(PURPLE, colours)
+
+    def test_a_timer_about_to_end_takes_the_mouth_and_the_eyes_still_say_it(self):
+        for extra, signal in ((dict(notifications=UNREAD), d.YELLOW), (dict(hub=NO_HUB), d.AMBER),
+                              (dict(hub=NO_HUB, notifications=UNREAD), d.AMBER)):
+            b = self.bench()
+            self.run_off(b)
+            colours, mouths = self.watch(b, 6.0, **self.timers(b, 300.0, **extra))
+            self.assert_takes_turns(colours, signal, 9)
+            self.assertNotIn(tuple(mouths[-1]), {tuple(icon(n)) for n in ("soundoff", "offline_soundoff")})
+        b = self.bench()                                                                    # online, nothing waiting
+        self.run_off(b)
+        colours, _ = self.watch(b, 4.0, **self.timers(b, 300.0))
+        self.assertEqual(colours[-1:], [PURPLE])
+        self.assertLessEqual(len(colours), 2)
+
+    def test_a_timers_last_seconds_blink_amber_with_purple_between(self):
+        b = self.bench()
+        self.run_off(b)
+        colours, mouths = self.watch(b, 6.0, **self.timers(b, 8.0))
+        self.assert_takes_turns(colours, d.AMBER, 9)
+        self.assertNotEqual(tuple(mouths[-1]), tuple(icon("soundoff")))
+
+    def test_a_long_timer_takes_turns_with_the_speaker_and_one_of_them_always_says_it(self):
+        for hub, face, signal in ((None, "soundoff", None), (NO_HUB, "offline_soundoff", d.AMBER)):
+            b = self.bench()
+            extra = self.timers(b, 3000.0, **({"hub": hub} if hub else {}))
+            self.run_off(b, **extra)
+            marks, others = set(), set()
+            snapshot = self.off(b, **extra)
+            for _ in range(1000):
+                b.advance(0.05, snapshot)
+                (marks if b.mouth() == icon(face) else others).add(b.arduino.eyes.color)
+            self.assertTrue(marks and others)
+            if signal is None:
+                self.assertEqual(marks | others, {PURPLE})
+            else:
+                self.assertIn(PURPLE, others)                       # the timer's page: the eyes say it
+                self.assertIn(pack(signal), marks)
+
+    def test_the_volume_knob_shows_its_bars_over_a_blink_and_the_blink_resumes(self):
+        b = self.bench()
+        self.run_off(b, notifications=UNREAD)
+        self.watch(b, 2.0, notifications=UNREAD)
+        b.director.handle(d.protocol.VOLUME_DOWN, None, b.t)
+        b.advance(0.5)
+        self.assertEqual(b.arduino.eyes.current_anim.value, "volume")
+        colours, _ = self.watch(b, 8.0, notifications=UNREAD)
+        self.assert_takes_turns(colours[-6:], d.YELLOW)
+
+    def test_the_muted_microphone_still_has_the_eyes_through_every_signal(self):
+        b = self.bench()
+        b.director.mic_muted = True
+        self.run_off(b, errors=0)
+        for extra in (dict(notifications=UNREAD), dict(hub=NO_HUB), self.timers(b, 8.0), dict(errors=1)):
+            self.run_off(b, 1.0, **extra)
+            colours, _ = self.watch(b, 3.0, **extra)
+            self.assertEqual(colours, [pack(d.MUTED_RED)], extra)
 
     def test_starting_spins_as_always(self):
         b = self.bench()
@@ -501,9 +790,12 @@ class Mark1Tests(unittest.TestCase):
 
     def test_the_two_marks_are_their_own(self):
         drawn = {name: glyphs.centered(glyphs.ICONS[name]).text() for name in glyphs.ICONS}
-        for name in ("soundoff", "muted_soundoff"):
+        for name in ("soundoff", "muted_soundoff", "offline_soundoff"):
             self.assertEqual([other for other in drawn if drawn[other] == drawn[name]], [name])
         self.assertEqual((glyphs.ICONS["muted_soundoff"].width, glyphs.ICONS["muted_soundoff"].height), (32, 8))
+        # Out of reach: the offline mark as it is on its own, a gap, and the speaker as it is on its own.
+        mark, speaker, both = (glyphs.ICONS[n].text() for n in ("offline", "soundoff", "offline_soundoff"))
+        self.assertEqual(both, [left + "...." + right for left, right in zip(mark, speaker)])
 
 
 if __name__ == "__main__":

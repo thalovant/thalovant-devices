@@ -199,6 +199,8 @@ _ICONS["muted_soundoff"] = [row + "..%s" % speaker for row, speaker in zip(
      "##################", ".#...#...#...#...#", "..................", ".................."],
     [".....#......", "....##......", "######.#...#", "######..#.#.", "######...#..",
      "######..#.#.", "....##.#...#", ".....#......"])]
+#: Out of reach and off: the offline mark, then the crossed-out speaker.
+_ICONS["offline_soundoff"] = [mark + "...." + speaker for mark, speaker in zip(_ICONS["offline"], _ICONS["soundoff"])]
 _ICONS["smile"] = ["..............", "..............", ".#..........#.", ".#..........#.", "..#........#..", "...##....##...", ".....####.....", ".............."]
 _ICONS["frown"] = ["..............", "..............", "..............", ".....####.....", "...##....##...", "..#........#..", ".#..........#.", ".#..........#."]
 ICONS: Dict[str, Bitmap] = {name: Bitmap.from_rows(rows) for name, rows in _ICONS.items()}

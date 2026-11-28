@@ -153,10 +153,14 @@ dimmed as everything else is. Nothing to set; it is read again after any restart
 * Turning the knob still shows the volume's bars for their moment, then the purple eyes stay.
 * Hearing and thinking look as usual. An answer that is "spoken" to nobody moves no lips: the crossed-out speaker stays,
   and a short reply is still written once it is over (`messages.replies`).
-* Over it: a ringing alarm (heard whatever the volume says), a failure (amber, then the frown), the hub out of reach
-  (amber eyes and the offline mark), a waiting notification (the eyes blink yellow; the mouth keeps the speaker),
-  timers and alarm confirmations, scrolled messages, a weather card and a time asked for. At night an alarm that is set
-  keeps its one LED in the mouth's corner.
+* A ringing alarm comes first (it is heard whatever the volume says).
+* **Other signals do not hide it:**
+  * a waiting notification: the eyes blink yellow with **purple between** (not dark), and the mouth keeps the speaker;
+  * the hub out of reach: amber eyes as ever, and the **offline mark with the speaker beside it** on the mouth;
+  * when the mouth is busy with something else while the eyes are amber or yellow (a timer counting down, a timer's last
+    seconds, a failure's frown, a message), the **eyes take turns**, the signal's colour and purple.
+* Timers and alarm confirmations, scrolled messages, a weather card and a time asked for take the mouth as usual; the
+  eyes are purple then, or take turns as above. At night an alarm that is set keeps its one LED in the mouth's corner.
 * With the microphone muted too, the eyes are red (the microphone's) and the mouth shows both: shorter zipped lips and
   the crossed-out speaker.
 

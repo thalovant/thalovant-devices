@@ -64,7 +64,7 @@ a Pi 3: [docs/mark1.md](docs/mark1.md).
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](docs/mark1.md#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 | muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
-| **sound off** (volume muted, or turned to zero) | purple | a crossed-out speaker; with the microphone muted too: red eyes, zipped lips and the speaker |
+| **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
 
 Besides the states:
 
@@ -126,7 +126,8 @@ The lamp is lit from the wake word to the end of the turn: steady while it hears
 moving with the voice while it speaks, then a short fade. With `extras` (on by default) it also signals a ringing alarm,
 a running timer, a waiting notification, a failed request, a new volume, a hub out of reach and the start-up. Holding the
 button mutes the microphone. While the sound is off (volume muted or zero) the lamp that would be dark keeps a steady dim
-light, purple on the Bonnet. The colours and timings: [docs/aiy-and-led.md](docs/aiy-and-led.md).
+light, purple on the Bonnet, and the other signals blink over it. The colours and timings:
+[docs/aiy-and-led.md](docs/aiy-and-led.md).
 
 ## Coming from the OVOS plugins
 
