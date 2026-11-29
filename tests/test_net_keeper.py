@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """net-keeper's decisions, with every command faked (tools/net-keeper)."""
 
 import importlib.machinery

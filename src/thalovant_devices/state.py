@@ -1,10 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the satellite is doing, read from the file it keeps for exactly this.
 
 The Thalovant voice satellite knows nothing of the devices on the Pi it runs
 on. It keeps one small JSON file current (`voice-state.json`, written
 atomically, rewritten on every change and every ten seconds regardless) and
 listens on a local control port. A device daemon reads the one and calls the
-other; that is the whole contract, the same one thalovant-sj201 keeps.
+other; that is the whole contract.
 
 Two rules shape this module:
 
@@ -30,6 +32,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
+
+from .files import read_regular
 
 log = logging.getLogger("thalovant.devices.state")
 
@@ -286,7 +290,7 @@ class StateReader:
         if not statmod.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > MAX_BYTES:
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_regular(path, MAX_BYTES).decode("utf-8"))     # looked at again, as it is opened
         except (OSError, ValueError, UnicodeError, RecursionError, MemoryError):
             return None
         return data if isinstance(data, dict) else None

@@ -5,6 +5,9 @@
 #   profiles/remote.sh user@host apply aiy-v1 [--dry-run] [--overclock] [--force]
 #
 # The satellite's account is the one you sign in as. Nothing is left on the board but what the profile puts there.
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 
 usage() { sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 import io
 import json
 import os
@@ -216,7 +218,7 @@ class ConfigTests(unittest.TestCase):
             path = Path(tmp) / "devices.yaml"
             path.write_text("user: pi\nled:\n  # gpio: 25\nmark1:\n")        # `led:` and `mark1:` are null
             cfg, problems = config.load(path, home_lookup=lambda u: home)
-            self.assertEqual((problems, cfg.led.gpio, cfg.led.pulse), ([], 25, False))
+            self.assertEqual((problems, cfg.led.gpio, cfg.led.pulse), ([], None, False))
 
     def test_a_user_that_cannot_exist_is_not_an_exception(self):
         self.assertIsNone(config._home_of("bad\x00name"))
@@ -280,15 +282,15 @@ class ConfigTests(unittest.TestCase):
             (ovos / "ovos-phal-plugin-ww-led.json").write_text(json.dumps({"gpio_pin": 25, "wakeword_only": True, "pulse": True}))
             (home / ".config" / "mycroft").mkdir(parents=True)
             (home / ".config" / "mycroft" / "mycroft.conf").write_text(json.dumps(
-                {"PHAL": {"ovos-phal-mk1": {"port": "socket://127.0.0.1:5555"}}}))
+                {"PHAL": {"ovos-phal-mk1": {"port": "/dev/ttyUSB0"}}}))
             path = Path(tmp) / "devices.yaml"
             path.write_text("user: pi\naiy:\n  color: red\n")
             cfg, problems = config.load(path, home_lookup=lambda u: home if u == "pi" else None)
             self.assertEqual(problems, [])
             self.assertEqual(cfg.aiy.color, (255, 0, 0))                    # the YAML says red
             self.assertEqual((cfg.aiy.wakeword_only, cfg.aiy.pulse, cfg.aiy.button), (True, False, "stop"))
-            self.assertEqual((cfg.led.gpio, cfg.led.wakeword_only), (25, True))
-            self.assertEqual(cfg.mark1.port, "socket://127.0.0.1:5555")
+            self.assertEqual((cfg.led.gpio, cfg.led.wakeword_only), (None, True))     # the pin is devices.yaml's to say
+            self.assertEqual(cfg.mark1.port, "/dev/ttyUSB0")
 
     def test_state_paths_follow_the_named_user(self):
         cfg, _ = config.validate({"user": "pi"})

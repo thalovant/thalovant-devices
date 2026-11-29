@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """A faceplate to test against: the Mark 1's firmware, ported (ovos-virtual-mark1), on a clock we move.
 
 `Bench` wires a `Director` to a virtual Arduino. Lines the director sends are executed at once, and
@@ -113,7 +115,7 @@ class Bench:
         self.saved: List[int] = []
         self.director = Director(self.cfg, self.link, self.actions, now=lambda: self.t, local_time=lambda: self.local,
                                  rng=random.Random(seed), sync=sync, system=self.system,
-                                 save_level=self.saved.append)
+                                 save_level=self.saved.append, trusted=lambda: True)
         self.serial = 0
         self.last_snap: Optional[state.Snapshot] = None
         self.director.handle("connect", protocol.Event("connect"), self.t)

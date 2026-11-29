@@ -8,7 +8,7 @@ with its list or sets it up.
 | [aiy-v1](aiy-v1/board.yaml) | AIY Voice Kit v1 (Voice HAT), Raspberry Pi 4 | matches the board it came from | not yet run on a new card |
 | [aiy-v2](aiy-v2/board.yaml) | AIY Voice Kit v2 (Voice Bonnet), Pi Zero 2 W | matches the board it came from | not yet run on a new card |
 | [mark1](mark1/board.yaml) | Mycroft Mark 1, Raspberry Pi 3 | matches the board it came from | not yet run on a new card |
-| [mark2](mark2/README.md) | Mycroft Mark II | [by hand](mark2/README.md) | set up by thalovant-sj201 |
+| [mark2](mark2/README.md) | Mycroft Mark II | no: [settings notes only](mark2/README.md) | not by this tool |
 
 From a workstation with ssh, signed in on the board as the account the satellite runs as:
 
@@ -21,13 +21,15 @@ profiles/remote.sh you@board apply aiy-v1               # do it (sudo on the boa
 ## A new card
 
 1. Raspberry Pi OS Lite (64-bit), your account, ssh and Wi-Fi from the imager.
-2. Install [thalovant-voice](https://github.com/thalovant/thalovant-voice) **0.12.67 or newer** and pair the satellite.
+2. [Install Thalovant Voice](https://docs.thalovant.com/manage/install-thalovant-voice/) (thalovant-voice
+   **0.12.67 or newer**) and pair the satellite.
    On the AIY v2 (512 MB) install it without the local models, as its
    [first setup](../drivers/aiy-voicebonnet/profile-zero2w-512mb/README.md) says (`--skip-models`).
 3. In `voice.yaml`, set what is yours and not the hardware's: the speech servers, if speech is made elsewhere
    (`speech.asr: remote`, `asr_url`, `tts_url`, their protocols), and the wake word. Do this before step 5: the board's
    own synthesiser is switched off only when `tts_url` names another computer.
-4. Install thalovant-devices (`deploy/install.sh`), except on the AIY v2 until step 5 has built its drivers.
+4. Install thalovant-devices (`deploy/install.sh`, see the [README](../README.md#install)), except on the AIY v2 until
+   step 5 has built its drivers.
 5. `profiles/remote.sh you@board apply <profile>`. It stops after the boot settings: reboot, and run it again.
 6. On a Mark 1, the faceplate firmware ([firmware/mark1](../firmware/mark1/README.md)). If you want it,
    [net-keeper](../tools/net-keeper/README.md).
@@ -71,8 +73,7 @@ A value you chose stays. After pairing again, the new `voice.yaml`'s installer v
 The satellite does it itself (thalovant-voice **0.12.69 or newer**): on its first start, and when the microphone or
 speaker changes, which setting a board up does, it plays a short test sound and a sentence at its own volume, by day,
 and raises `wake.follow_up_settle_ms` and `wake.barge_in_threshold` where the room asks. It never goes under what
-`voice.yaml` says, so the profile's starting values are the floor. See
-[the satellite's README](https://github.com/thalovant/thalovant-voice#it-sets-itself-up-for-the-room).
+`voice.yaml` says, so the profile's starting values are the floor.
 
 **Still set by hand:** the microphone's gain, the speech threshold, the speaker's delay for the lamp and the lips
 (`speech_delay_ms`), and the wake word's threshold. `thalovant-voice calibrate` measures the two thresholds with a

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The faceplate firmware on a simulated chip (see faceplate_sim.c).
 
     ./build.sh /tmp/fw && sim/test_firmware.py /tmp/fw [a build to compare the mouth with]

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The Google AIY Voice Bonnet v2: its button, and the RGB LED inside it.
 
     thalovant-devices run aiy

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the Mark 1's eyes and mouth should show, decided from what the satellite is doing.
 
 Each tick the director reads the satellite's state and works out a *plan*: what the eyes look
@@ -194,6 +196,10 @@ class TextItem:
         self.started = False
 
 
+#: The menu's choices that act on this computer. They are only as trustworthy as whatever says it is the faceplate.
+SYSTEM_CHOICES = ("reboot", "shutdown", "ssh_on", "ssh_off", "wifi", "factory_reset")
+
+
 class System:
     """What the faceplate's menu may do to this computer. Replaceable, so that tests touch nothing."""
 
@@ -247,7 +253,10 @@ class Director:
                  local_time: Callable[[], datetime] = datetime.now, rng: Optional[random.Random] = None,
                  sync: Optional[SpeechSync] = None, system: Optional[System] = None,
                  load_level: Optional[Callable[[], Optional[int]]] = None,
-                 save_level: Optional[Callable[[int], None]] = None) -> None:
+                 save_level: Optional[Callable[[int], None]] = None,
+                 trusted: Optional[Callable[[], bool]] = None) -> None:
+        """`trusted` says whether the menu's choices may act on this computer (`SYSTEM_CHOICES`); without it they may not."""
+        self._trusted = trusted or (lambda: False)
         self.cfg = cfg
         self.link = link
         self.actions = actions
@@ -406,7 +415,10 @@ class Director:
     def _menu(self, choice: str, now: float) -> None:
         menu = self.cfg.menu
         log.info("faceplate menu: %s", choice)
-        if choice in ("reboot", "shutdown"):
+        if choice in SYSTEM_CHOICES and not self._trusted():
+            log.warning("faceplate menu: %s ignored: the faceplate is not on a serial port of this computer", choice)
+            self.offer_text("NOT ALLOWED", source="menu", now=now)
+        elif choice in ("reboot", "shutdown"):
             if not (menu.reboot if choice == "reboot" else menu.shutdown):
                 self.offer_text("NOT ALLOWED", source="menu", now=now)
                 return

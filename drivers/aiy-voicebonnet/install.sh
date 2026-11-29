@@ -1,6 +1,9 @@
 #!/bin/sh
 # Install the Google AIY Voice Bonnet (AIY Voice Kit v2) support on a Raspberry Pi OS kernel that does not ship it.
 # Run as root; safe to run again. DKMS rebuilds the modules for every kernel update after this.
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: GPL-2.0-only
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 VER=1.0

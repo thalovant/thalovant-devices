@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """A speaker that is off (volume muted, or at zero) says so, for as long as it is.
 
 The lamps and the Mark 1 are tested apart, rule by rule: what the sound-off look replaces, what has the lamp to

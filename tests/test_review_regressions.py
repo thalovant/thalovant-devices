@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """One test for each defect an independent review found in the first version. Each failed then."""
 
 import json

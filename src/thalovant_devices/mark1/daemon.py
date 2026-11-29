@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The Mark 1 faceplate daemon: serial link, director, and a small socket for tools.
 
     thalovant-devices run mark1
@@ -44,6 +46,14 @@ SPEAKING_TICK_SECONDS = 0.02
 def port_present(url: str) -> bool:
     """A device node must exist; a pyserial URL (socket://, loop://) is taken as present."""
     return "://" in url or os.path.exists(url)
+
+
+def device_of(port: Any) -> str:
+    """The device an open port really is, whatever name it was opened by; "" when it cannot be told."""
+    try:
+        return os.readlink("/proc/self/fd/%d" % port.fileno())
+    except Exception:  # noqa: BLE001 - a URL port without a file number, or one already closed
+        return ""
 
 
 def load_level(path: Path) -> Optional[int]:
@@ -96,14 +106,17 @@ class Mark1Service:
         self.events: "queue.Queue" = queue.Queue()
         self.commands: "queue.Queue" = queue.Queue()
         opener = opener or (lambda: open_serial(cfg.port, cfg.rate))
-        self.link = FaceplateLink(opener, self.events, base_rate=cfg.rate,
+        #: The device the faceplate's port turned out to be, once it is open.
+        self._device = ""
+        self.link = FaceplateLink(lambda: self._open_port(opener), self.events, base_rate=cfg.rate,
                                   allow_fast=cfg.fast_link and cfg.rate == protocol.BAUD)
         first_state_path = Path(state_path() if callable(state_path) else state_path)
         sync_path = Path(cfg.speech.sync_file) if cfg.speech.sync_file else speechsync.default_path(first_state_path.parent)
         self.director = Director(cfg, self.link, self.actions,
                                  sync=speechsync.SpeechSync(sync_path, lead=cfg.speech.lead_ms / 1000.0), system=system,
                                  load_level=lambda: load_level(level_path),
-                                 save_level=lambda level: save_level(level_path, level))
+                                 save_level=lambda level: save_level(level_path, level),
+                                 trusted=lambda: configuration.is_local_serial(self._device))
         #: The microphone's mute: asked by `mark1 mute`, or by a firmware that reports a held knob.
         self.mute = mute if mute is not None else MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-mark1",
                                                           tell=self.actions.mic)
@@ -112,6 +125,17 @@ class Mark1Service:
         self._socket_path = socket_path
         self._server: Optional[socketserver.BaseServer] = None
         self._last_reset = -RESET_EVERY
+
+    def _open_port(self, opener: Callable[[], Any]) -> Any:
+        """The faceplate's menu reboots, shuts down, opens ssh and runs commands only where the port is a serial port of
+        this computer: over the network or a pseudo-terminal, whatever answers first is taken for the faceplate."""
+        self._device = ""
+        port = opener()
+        self._device = device_of(port)
+        if not configuration.is_local_serial(self._device):
+            log.info("the faceplate's port is not a serial port of this computer: its menu's reboot, shutdown, ssh and "
+                     "commands are ignored")
+        return port
 
     # -- the loop --------------------------------------------------------------------------------
 

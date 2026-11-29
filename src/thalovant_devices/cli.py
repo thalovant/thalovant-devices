@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """thalovant-devices: run the daemons, look after them.
 
     thalovant-devices run mark1|aiy|led      a daemon (what the systemd units run)

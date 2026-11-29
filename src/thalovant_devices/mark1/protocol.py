@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The Mark 1's serial protocol: what to say to the faceplate, and what it says back.
 
 The faceplate is an Arduino on /dev/ttyAMA0 at 9600 baud. It speaks lines. The Pi sends
@@ -51,7 +53,8 @@ BYTE_SECONDS = 10.0 / BAUD
 # -- text ---------------------------------------------------------------------------------------
 
 #: The 64 glyphs of the mouth's font, from ASCII 32 (space) to 95 (underscore); lowercase is drawn as
-#: capitals. Widths in LEDs, in that order (taken from the firmware's font table).
+#: capitals. Widths in LEDs, in that order (taken from the firmware's font table: the HT1632 library's,
+#: Copyright (c) 2011 Gaurav Manek, MIT licence).
 FONT_WIDTHS = (
     1, 1, 3, 5, 4, 5, 4, 1, 2, 2, 3, 5, 2, 3, 1, 4, 3, 3, 4, 3, 4, 3, 4, 4, 4, 4, 1, 2, 2, 3, 2, 4,
     5, 4, 3, 4, 3, 3, 3, 4, 4, 3, 3, 4, 3, 5, 5, 4, 3, 5, 3, 4, 3, 4, 5, 5, 3, 3, 4, 2, 4, 2, 3, 3,

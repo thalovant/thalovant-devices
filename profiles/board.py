@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Compare a board with its profile, or set it up from it.
 
     board.py list
@@ -98,7 +100,10 @@ def real_run(command: List[str], user: Optional[User] = None, timeout: float = 6
         else:
             env.update(session)
     try:
-        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+        # Nothing run here reads from the person at the keyboard. A command run as another account also gets a session of
+        # its own, so that account's programs have no way to the administrator's terminal.
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL, start_new_session=user is not None)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, (done.stdout if done.returncode == 0 else done.stdout + done.stderr)
@@ -731,7 +736,7 @@ class Board:
         self.apply_services()
         missing = [x for x in p.get("manual_packages") or [] if not self.installed(x)]
         if missing:
-            self.say("Install by hand (a private release): %s, then run this again." % ", ".join(missing))
+            self.say("Install by hand (from its release): %s, then run this again." % ", ".join(missing))
         if self.reboot_needed or self.reboot_pending():
             self.say("Reboot, then run the same command again: the audio levels need the new boot.")
             return 3

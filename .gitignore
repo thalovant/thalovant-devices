@@ -10,3 +10,5 @@ debian/*.debhelper.log
 debian/*.substvars
 debian/files
 debian/thalovant-devices/
+# copied out of a release's source archive to change the Arduino core (firmware/mark1/NOTICE.md)
+firmware/mark1/arduino-core/

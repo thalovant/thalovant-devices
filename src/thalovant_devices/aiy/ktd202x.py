@@ -1,3 +1,10 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-FileCopyrightText: 2018 Google Inc.
+# SPDX-License-Identifier: Apache-2.0
+#
+# The register conversions (`_tflash_reg`, `_pwm1_reg`, `_trise_tfall_reg`), the pattern's limits and the blink
+# and breathe shapes are adapted from src/aiy/leds.py of google/aiyprojects-raspbian, Apache License 2.0.
+# Changed by Thalovant, 2026.
 """The RGB LED in the AIY Voice Bonnet's button: a KTD2026 driven through sysfs.
 
 The Bonnet's kernel driver exposes `/sys/class/leds/ktd202x:led1/device/` with a `reset` file and a

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """What the idle mouth shows in turn: the time, the date, and the temperature outside.
 
 The temperature comes from the hub's own weather skill. Any weather card the satellite shows (somebody asked) is

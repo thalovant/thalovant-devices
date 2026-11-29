@@ -1,9 +1,21 @@
-// SPDX-License-Identifier: GPL-2.0
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * ASoC machine driver for Google's AIY Voice Bonnet (AIY Voice Kit v2).
  *
- * Ported to Linux 6.18 from Google's 2017 driver (aiyprojects-raspbian,
- * drivers/sound/snd-aiy-voicebonnet.c, Alex Van Damme / Dmitry Kovalev, GPL-2.0).
+ * Author: Alex Van Damme <atv@google.com>
+ *         Copyright 2017
+ *
+ * This program is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU General Public License
+ * version 2 as published by the Free Software Foundation.
+ *
+ * This program is distributed in the hope that it will be useful, but
+ * WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * General Public License for more details.
+ *
+ * Modified by Thalovant, November 2026: ported to Linux 6.18 from the driver
+ * in google/aiyprojects-raspbian (drivers/sound/snd-aiy-voicebonnet.c).
  * The ASoC API moved a good deal since: the codec runtime accessor, the jack
  * helper and the clock-provider/consumer names.
  */

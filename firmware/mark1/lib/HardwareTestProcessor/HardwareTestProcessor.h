@@ -1,3 +1,4 @@
+// Modified by Thalovant, 2026. The changes are listed in firmware/mark1/README.md.
 /**                                                                         
 #Copyright 2017, Mycroft AI, Inc.
 #

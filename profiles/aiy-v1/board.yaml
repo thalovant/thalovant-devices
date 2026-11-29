@@ -3,7 +3,7 @@ title: AIY Voice Kit v1 on a Raspberry Pi 4
 match: {model: "Raspberry Pi 4", hat: "AIY audioHAT"}
 packages: [pipewire, pipewire-bin, pipewire-alsa, wireplumber, libportaudio2, dnsmasq-base]
 packages_without_recommends: [libasound2-plugins]
-manual_packages: [thalovant-devices]          # a private release: deploy/install.sh
+manual_packages: [thalovant-devices]          # installed from a release: deploy/install.sh
 boot:
   filters: [pi4]                 # config.txt sections that name this model
   set: [dtoverlay=googlevoicehat-soundcard]

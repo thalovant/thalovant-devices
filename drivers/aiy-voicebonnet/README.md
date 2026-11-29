@@ -34,5 +34,16 @@ the satellite's `say` plays through it), the LED in red, green and blue (seen by
 a person's voice waking the satellite and the button on GPIO 23. Not verified: the headphone jack, the I/O
 microcontroller's other functions.
 
-Licence: the C files are GPL-2.0 (kernel sources, and Google's driver); they are built into kernel modules, not part of the
-rest of this repository.
+## Licence
+
+This directory is under the GNU General Public License, version 2 ([LICENSE](LICENSE)), unlike the rest of the
+repository (Apache-2.0).
+
+| Files | From | Licence |
+| --- | --- | --- |
+| `rt5645.c`, `rt5645.h`, `rl6231.h` | [Raspberry Pi Linux](https://github.com/raspberrypi/linux), `rpi-6.18.y`, unchanged; Copyright Realtek Semiconductor Corp. | GPL-2.0-only |
+| `leds-ktd202x.c` | the same branch, unchanged; Copyright 2023 André Apitzsch | GPL-2.0-or-later |
+| `snd-aiy-voicebonnet.c` | [aiyprojects-raspbian](https://github.com/google/aiyprojects-raspbian), branch `aiyprojects`; Copyright 2017, Alex Van Damme and Dmitry Kovalev; ported to Linux 6.18 by Thalovant | GPL-2.0-only |
+| everything else here | Thalovant | GPL-2.0-only |
+
+No built module is distributed: `install.sh` builds them from these sources on the board.

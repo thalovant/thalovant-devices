@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The satellite's local control port, called from a thread of its own.
 
 A button must never wait for HTTP, and a satellite that is restarting must never
@@ -24,6 +26,8 @@ from typing import Any, Callable, Dict, Optional, Tuple
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .files import read_regular
+
 log = logging.getLogger("thalovant.devices.control")
 
 #: How long one call may take. The satellite answers locally in milliseconds.
@@ -33,6 +37,8 @@ TIMEOUT_SECONDS = 3.0
 STALE_SECONDS = 5.0
 #: The endpoint file is two short fields.
 MAX_ENDPOINT_BYTES = 4096
+#: The largest answer read: whatever listens on that port was named by the satellite's account.
+MAX_ANSWER_BYTES = 2 * 1024 * 1024
 #: A knob turned quickly is one step of the summed size, sent this long after the last click.
 VOLUME_SETTLE_SECONDS = 0.08
 #: The most a coalesced volume step may be: the satellite takes -100..100.
@@ -83,7 +89,7 @@ class ControlClient:
             info = path.stat()
             if not statmod.S_ISREG(info.st_mode) or info.st_size > MAX_ENDPOINT_BYTES:
                 raise ValueError("not the satellite's endpoint file")
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_regular(path, MAX_ENDPOINT_BYTES).decode("utf-8"))
             port = int(data["port"])
             token = str(data["token"])
         except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as error:
@@ -119,7 +125,9 @@ class ControlClient:
             })
             try:
                 with self._open(request, timeout=timeout) as response:
-                    raw = response.read()
+                    raw = response.read(MAX_ANSWER_BYTES + 1)
+                if len(raw) > MAX_ANSWER_BYTES:
+                    raise ValueError("the answer has no end")
                 parsed = json.loads(raw or b"{}")
                 return parsed if isinstance(parsed, dict) else {}
             except HTTPError as error:
@@ -127,10 +135,10 @@ class ControlClient:
                     self._forget()             # a new satellite, a new token
                     continue
                 try:
-                    parsed = json.loads(error.read() or b"null")
+                    parsed = json.loads(error.read(MAX_ANSWER_BYTES) or b"null")
                     if isinstance(parsed, dict):
                         return parsed
-                except (ValueError, OSError, http.client.HTTPException):
+                except (ValueError, OSError, RecursionError, http.client.HTTPException):
                     pass
                 return {"ok": False, "kind": "http_%d" % error.code}
             except (ConnectionRefusedError, URLError) as error:
@@ -141,7 +149,7 @@ class ControlClient:
                 if attempt == 0:
                     continue                   # the endpoint file is read again
                 raise ControlError("the satellite is not listening") from error
-            except (OSError, ValueError, http.client.HTTPException) as error:
+            except (OSError, ValueError, RecursionError, http.client.HTTPException) as error:
                 self._forget()
                 raise ControlError("the satellite did not answer (%s)" % type(error).__name__) from error
         raise ControlError("the satellite did not answer")

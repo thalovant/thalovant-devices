@@ -1,0 +1,31 @@
+thalovant-devices
+Copyright 2026 Thalovant
+
+This product includes software developed by Thalovant, licensed under the Apache
+License, Version 2.0 (LICENSE), except where THIRD-PARTY.md says otherwise.
+
+It includes work by others:
+
+* src/thalovant_devices/aiy/ktd202x.py adapts the register conversions and
+  pattern limits of the AIY Python library (google/aiyprojects-raspbian,
+  src/aiy/leds.py).
+  Copyright 2018 Google Inc. Apache License, Version 2.0.
+
+* src/thalovant_devices/mark1/protocol.py carries the glyph widths of the
+  faceplate font in the HT1632 library.
+  Copyright (c) 2011 Gaurav Manek. MIT License
+  (firmware/mark1/lib/HT1632/LICENSE).
+
+* firmware/mark1 is the Mycroft Mark 1 faceplate firmware, from
+  OpenVoiceOS/mycroft-mark1-firmware, changed by Thalovant.
+  Copyright 2017 Mycroft AI, Inc. Apache License, Version 2.0. The libraries it
+  uses have their own licences: firmware/mark1/NOTICE.md.
+
+* drivers/aiy-voicebonnet holds Linux kernel drivers under the GNU General
+  Public License, version 2: drivers/aiy-voicebonnet/README.md.
+
+The Apache License grants no right to use the Thalovant name or logo.
+
+Mycroft, Google, AIY, Raspberry Pi and the other product names used here belong
+to their owners. They are used only to say what hardware and software this works
+with. Thalovant is not affiliated with or endorsed by those owners.

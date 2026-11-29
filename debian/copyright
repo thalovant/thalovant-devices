@@ -1,50 +1,160 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: thalovant-devices
+Upstream-Contact: Thalovant <hello@thalovant.com>
 Source: https://github.com/thalovant/thalovant-devices
+Comment:
+ The binary package holds the Python daemons, their settings file and their
+ units: Apache-2.0, with the two portions noted below.  The kernel drivers and
+ the faceplate firmware are in the source only.  The Apache License grants no
+ right to use the Thalovant name or logo.
 
 Files: *
-Copyright: Thalovant
-License: Proprietary
- Not licensed for redistribution; see the repository.
+Copyright: 2026 Thalovant
+License: Apache-2.0
 
-Files: drivers/aiy-voicebonnet/rt5645.c drivers/aiy-voicebonnet/rt5645.h drivers/aiy-voicebonnet/rl6231.h
- drivers/aiy-voicebonnet/snd-aiy-voicebonnet.c
-Copyright: Realtek, Google and the other authors named in each file
+Files: src/thalovant_devices/aiy/ktd202x.py
+Copyright: 2018 Google Inc.
+ 2026 Thalovant
+License: Apache-2.0
+Comment:
+ Register conversions and pattern limits adapted from src/aiy/leds.py of
+ google/aiyprojects-raspbian.
+
+Files: src/thalovant_devices/mark1/protocol.py
+Copyright: 2026 Thalovant
+ 2011 Gaurav Manek
+License: Apache-2.0 and Expat
+Comment:
+ The table of glyph widths is that of the HT1632 library's font.
+
+Files: drivers/aiy-voicebonnet/*
+Copyright: 2026 Thalovant
 License: GPL-2
- These files are under the GNU General Public License, version 2, as their SPDX
- lines say. The full text is in /usr/share/common-licenses/GPL-2 on Debian.
+
+Files: drivers/aiy-voicebonnet/rt5645.c drivers/aiy-voicebonnet/rt5645.h
+ drivers/aiy-voicebonnet/rl6231.h
+Copyright: 2013-2014 Realtek Semiconductor Corp. and the authors named in the files
+License: GPL-2
+
+Files: drivers/aiy-voicebonnet/snd-aiy-voicebonnet.c
+Copyright: 2017 Alex Van Damme, Dmitry Kovalev (Google)
+ 2026 Thalovant
+License: GPL-2
 
 Files: drivers/aiy-voicebonnet/leds-ktd202x.c
-Copyright: 2023 André Apitzsch and the other authors named in the file
+Copyright: 2023 André Apitzsch
 License: GPL-2+
- GNU General Public License, version 2 or any later version, as its SPDX line
- says. The full text is in /usr/share/common-licenses/GPL-2 on Debian.
 
 Files: firmware/mark1/*
-Copyright: 2017 Mycroft AI, Inc.; Thalovant
+Copyright: 2017 Mycroft AI, Inc.
+ 2026 Thalovant
 License: Apache-2.0
- The faceplate firmware, from OpenVoiceOS/mycroft-mark1-firmware, with
- Thalovant's changes. The full text is in firmware/mark1/LICENSE.md and in
- /usr/share/common-licenses/Apache-2.0 on Debian.
+Comment:
+ From OpenVoiceOS/mycroft-mark1-firmware at 8f4dd29, changed by Thalovant.  See
+ firmware/mark1/NOTICE.md.
+
+Files: firmware/mark1/sim/* firmware/mark1/build.sh
+Copyright: 2026 Thalovant
+License: Apache-2.0
 
 Files: firmware/mark1/lib/Adafruit_NeoPixel/*
 Copyright: Phil Burgess and the other authors named in the files, for Adafruit
  Industries
 License: LGPL-3+
- GNU Lesser General Public License, version 3 or later. On Debian the text is
- in /usr/share/common-licenses/LGPL-3.
 
 Files: firmware/mark1/lib/HT1632/*
 Copyright: 2011 Gaurav Manek
+ 2016 Isaac Ward
+ 2026 Thalovant
 License: Expat
- See firmware/mark1/lib/HT1632/LICENSE.
 
 Files: firmware/mark1/lib/ClickEncoder/*
 Copyright: 2010-2014 karl@pitrich.com and the authors named in the files
-License: BSD
- See firmware/mark1/lib/ClickEncoder/LICENSING.txt.
+License: BSD-2-clause
 
 Files: firmware/mark1/lib/TimerOne/*
-Copyright: Jesse Tane and the other authors named in the files
+Copyright: 2008 Jesse Tane
+ 2009 Jérôme Despatis, Michael Polli
+ 2012-2014 Paul Stoffregen
 License: CC-BY-3.0-US
- Creative Commons Attribution 3.0 United States, as the files say.
+
+Files: firmware/mark1/licenses/*
+Copyright: the authors named in each text
+License: verbatim
+Comment: Licence texts, copied as their publishers distribute them.
+
+License: Apache-2.0
+ Licensed under the Apache License, Version 2.0.  On Debian systems the full
+ text is in /usr/share/common-licenses/Apache-2.0.
+
+License: GPL-2
+ This program is free software; you can redistribute it and/or modify it under
+ the terms of the GNU General Public License, version 2, as published by the
+ Free Software Foundation.  It is distributed in the hope that it will be
+ useful, but WITHOUT ANY WARRANTY.  On Debian systems the full text is in
+ /usr/share/common-licenses/GPL-2.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation; either version 2 of the License, or (at your option) any later
+ version.  It is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY.  On Debian systems the text of version 2 is in
+ /usr/share/common-licenses/GPL-2.
+
+License: LGPL-3+
+ This library is free software: you can redistribute it and/or modify it under
+ the terms of the GNU Lesser General Public License as published by the Free
+ Software Foundation, either version 3 of the License, or (at your option) any
+ later version.  On Debian systems the text is in
+ /usr/share/common-licenses/LGPL-3.
+
+License: Expat
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+License: BSD-2-clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+  1. Redistributions of source code must retain the above copyright notice,
+     this list of conditions and the following disclaimer.
+  2. Redistributions in binary form must reproduce the above copyright notice,
+     this list of conditions and the following disclaimer in the documentation
+     and/or other materials provided with the distribution.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS OR IMPLIED
+ WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+ MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO
+ EVENT SHALL THE AUTHOR BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS;
+ OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+ WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+ OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF
+ ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: CC-BY-3.0-US
+ This work is licensed under the Creative Commons Attribution 3.0 United States
+ License.  To view a copy of this license, visit
+ https://creativecommons.org/licenses/by/3.0/us/ or send a letter to Creative
+ Commons, 171 Second Street, Suite 300, San Francisco, California, 94105, USA.
+
+License: verbatim
+ Everyone is permitted to copy and distribute verbatim copies of these licence
+ documents.

@@ -1,6 +1,9 @@
 #!/bin/sh
 # The Voice Bonnet's EEPROM declares its LED driver without the colour channels the kernel driver needs.
 # Add them (once), then let the driver have the chip.
+#
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: GPL-2.0-only
 NODE=/proc/device-tree/soc/i2c@7e804000/ktd2026@31
 [ -d "$NODE" ] || { echo "no Voice Bonnet LED node: nothing to do"; exit 0; }
 [ -d "$NODE/multi-led@0" ] || dtoverlay aiy-voicebonnet-leds

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """A plain LED on a GPIO pin that shows the assistant is listening.
 
     thalovant-devices run led

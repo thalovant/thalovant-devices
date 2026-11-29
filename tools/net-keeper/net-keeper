@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """Keep a Thalovant board on a good Wi-Fi connection. Run every few minutes by net-keeper.timer.
 
 Two failures seen on these boards (2026-11-26), each lasting hours with nothing to end it:
@@ -19,6 +21,7 @@ So, only while the assistant is doing nothing, and at most once an hour:
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -34,6 +37,8 @@ LOSS_PERCENT = 8.0
 PINGS = 60
 #: A preferred network weaker than this (0 to 100) is not worth moving to.
 SIGNAL_FLOOR = 40
+#: A satellite's state file larger than this is not one.
+MAX_STATE_BYTES = 2 * 1024 * 1024
 
 
 def run(*command, timeout=90):
@@ -78,6 +83,25 @@ def save(state):
     os.replace(STATE + ".new", STATE)
 
 
+def read_state(path):
+    """A satellite's state file, or nothing. Its account owns the folder and this runs as root: the target is looked at
+    before it is opened (opening a device can act on it), and only a regular file of a sensible size is read."""
+    try:
+        handle = os.open(path, os.O_PATH | os.O_CLOEXEC)
+        try:
+            same = "/proc/self/fd/%d" % handle
+            if not stat.S_ISREG(os.fstat(handle).st_mode) or os.readlink(same).startswith(("/proc/", "/sys/")):
+                return {}
+            with open(same, "rb") as stream:
+                data = stream.read(MAX_STATE_BYTES + 1)
+        finally:
+            os.close(handle)
+        document = json.loads(data.decode("utf-8")) if len(data) <= MAX_STATE_BYTES else {}
+    except (OSError, ValueError, RecursionError, MemoryError):
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
 def busy():
     """Is any assistant on this board listening to somebody, speaking, or playing music? Then the link is left alone."""
     homes = ["/home/" + name for name in os.listdir("/home")] if os.path.isdir("/home") else []
@@ -87,16 +111,17 @@ def busy():
         try:
             if time.time() - os.path.getmtime(path) > 600:
                 continue                                    # an assistant that is not running
-            with open(path, encoding="utf-8") as handle:
-                document = json.load(handle)
-        except (OSError, ValueError):
+        except OSError:
             continue
+        document = read_state(path)
         if document.get("state") not in (None, "listening", "starting", "down"):
-            return "the assistant is " + str(document.get("state"))
-        playing = (document.get("music") or {}).get("now_playing") or {}
-        if playing.get("state") == "playing":
+            return "the assistant is " + str(document.get("state"))[:40]
+        music = document.get("music")
+        playing = music.get("now_playing") if isinstance(music, dict) else None
+        if isinstance(playing, dict) and playing.get("state") == "playing":
             return "music is playing"
-        if (document.get("alarms") or {}).get("ringing"):
+        alarms = document.get("alarms")
+        if isinstance(alarms, dict) and alarms.get("ringing"):
             return "an alarm is ringing"
     return ""
 

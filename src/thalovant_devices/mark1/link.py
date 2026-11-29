@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """The serial line to the faceplate: one reader, one writer, and a way back from every failure.
 
 What makes a Mark 1 faceplate hard to keep working is not the protocol, it is that the Arduino

@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2026 Thalovant
+# SPDX-License-Identifier: Apache-2.0
 """One small YAML file for every device, checked field by field.
 
     /etc/thalovant/devices.yaml
@@ -20,8 +22,12 @@ import logging
 import os
 import pwd
 import re
+import reprlib
+import stat
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from .files import read_regular
 
 log = logging.getLogger("thalovant.devices.config")
 
@@ -295,21 +301,28 @@ def _merge(schema: Dict[str, Any], raw: Any, where: str, problems: List[str], ba
         else:
             try:
                 base[key] = spec.check(raw[key])
-            except ValueError as error:
+            except (ValueError, OverflowError) as error:         # OverflowError: a number too large to be a float
                 problems.append("%s: %s (using %r)" % (path, error, base[key]))
     return base
 
 
+#: The most of one of the old software's files that is read.
+LEGACY_MAX_BYTES = 256 * 1024
+
+
 def _read_json(path: Path) -> Dict[str, Any]:
+    """One of the old software's JSON files, or nothing. Most are the satellite account's own and this runs as root:
+    only a regular file of a sensible size is read, and nothing in it may stop a daemon."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(read_regular(path, LEGACY_MAX_BYTES).decode("utf-8"))
+    except (OSError, ValueError, RecursionError, MemoryError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
 def legacy_ovos(home: Path) -> Dict[str, Any]:
-    """The two plugins' own JSON settings, translated into this file's shape."""
+    """The two plugins' own JSON settings, translated into this file's shape. These files are the account's own, so they
+    choose how a lamp behaves and never which pin this program (root) drives."""
     out: Dict[str, Any] = {}
     root = Path(home) / ".config" / "OpenVoiceOS"
     aiy = _read_json(root / "ovos-phal-plugin-aiy-v2.json")
@@ -322,11 +335,12 @@ def legacy_ovos(home: Path) -> Dict[str, Any]:
         if isinstance(event, str) and event in LEGACY_BUTTON_EVENTS:
             section["button"] = LEGACY_BUTTON_EVENTS[event]
         out["aiy"] = section
-    led = _read_json(root / "ovos-phal-plugin-ww-led.json")
+    path = root / "ovos-phal-plugin-ww-led.json"
+    led = _read_json(path)
     if led:
-        section = {}
         if "gpio_pin" in led:
-            section["gpio"] = led["gpio_pin"]
+            log.warning("%s: gpio_pin is not used from this file: set led.gpio in devices.yaml", path)
+        section = {}
         for key in ("pulse", "wakeword_only"):
             if key in led:
                 section[key] = led[key]
@@ -334,19 +348,53 @@ def legacy_ovos(home: Path) -> Dict[str, Any]:
     return out
 
 
+#: A serial port of this computer. Only root can make something in /dev answer to one of these names.
+_LOCAL_SERIAL = re.compile(r"/dev/(?:serial[01]|tty(?:AMA|S|USB|ACM)[0-9]+"
+                           r"|serial/by-(?:id|path)/(?!\.\.?\Z)[A-Za-z0-9_.:+@=,#\\-]+)")
+#: The one old file that may name another port, and only while nobody but root can have written it.
+SYSTEM_MYCROFT_CONF = Path("/etc/mycroft/mycroft.conf")
+_ROOT_UID = 0
+
+
+def is_local_serial(port: Any) -> bool:
+    """Whether `port` is, by its name, a serial port of this computer (not a link to follow, not a URL)."""
+    return isinstance(port, str) and _LOCAL_SERIAL.fullmatch(port) is not None
+
+
+def _only_roots(path: Path) -> bool:
+    """A regular file in a folder, neither of them a link, both root's and writable by nobody else."""
+    try:
+        file, folder = os.lstat(path), os.lstat(path.parent)
+    except OSError:
+        return False
+    return (stat.S_ISREG(file.st_mode) and stat.S_ISDIR(folder.st_mode)
+            and all(info.st_uid == _ROOT_UID and not info.st_mode & 0o022 for info in (file, folder)))
+
+
 def legacy_mark1(home: Path) -> Dict[str, Any]:
-    """The serial port the OVOS plugin or classic Mycroft was set to, when somebody changed it."""
-    for path in (Path("/etc/mycroft/mycroft.conf"), Path(home) / ".config" / "mycroft" / "mycroft.conf",
-                 Path(home) / ".config" / "OpenVoiceOS" / "ovos.conf"):
+    """The serial port the OVOS plugin or classic Mycroft was set to, when somebody changed it.
+
+    Whoever chooses the port chooses what this daemon (root) takes for the faceplate, whose menu reboots the computer
+    and opens ssh. So a file the satellite account can write may name a serial port of this computer and nothing
+    else; a network address, a pseudo-terminal or any other path comes from devices.yaml or from a system file that
+    only root can write."""
+    own = (Path(home) / ".config" / "mycroft" / "mycroft.conf", Path(home) / ".config" / "OpenVoiceOS" / "ovos.conf")
+    for path in (SYSTEM_MYCROFT_CONF,) + own:
+        trusted = path == SYSTEM_MYCROFT_CONF and _only_roots(path)
         data = _read_json(path)
         found: Dict[str, Any] = {}
         phal = data.get("PHAL")
-        for source in ((phal or {}).get("ovos-phal-mk1"), (phal or {}).get("ovos-PHAL-plugin-mk1"),
-                       data.get("enclosure")):
+        phal = phal if isinstance(phal, dict) else {}
+        for source in (phal.get("ovos-phal-mk1"), phal.get("ovos-PHAL-plugin-mk1"), data.get("enclosure")):
             if isinstance(source, dict):
                 for key in ("port", "rate"):
-                    if key in source and key not in found:
-                        found[key] = source[key]
+                    if key not in source or key in found:
+                        continue
+                    if key == "port" and not (trusted or is_local_serial(source[key])):
+                        log.warning("%s: port %s is not a serial port of this computer: not used (set mark1.port in "
+                                    "devices.yaml)", path, reprlib.repr(source[key]))
+                        continue
+                    found[key] = source[key]
         if found:
             return {"mark1": found}
     return {}
@@ -403,8 +451,12 @@ def load(path: Optional[Path] = None, *, home_lookup: Callable[[str], Optional[P
     # What the OVOS plugins held is the base; the YAML overrides it.
     seeded: Dict[str, Any] = {}
     if home is not None:
-        _deep_update(seeded, legacy_ovos(home))
-        _deep_update(seeded, legacy_mark1(home))
+        try:
+            _deep_update(seeded, legacy_ovos(home))
+            _deep_update(seeded, legacy_mark1(home))
+        except Exception as error:  # noqa: BLE001 - files the account writes: nothing in them may stop a daemon
+            problems.append("the old software's settings could not be read (%s): not used" % type(error).__name__)
+            seeded = {}
     if seeded and isinstance(raw, dict):
         _deep_update(seeded, raw)
         raw = seeded
