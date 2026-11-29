@@ -104,6 +104,9 @@ MUTED_BRIGHTNESS = 1.0
 #: A microphone that may be open though it was to be muted: two flashes of this long, one such pause apart, every
 #: second. Never to be taken for the solid light of a muted one, nor for a ringing alarm's even blink.
 MIC_OPEN_EVERY = 1.0
+#: The least share of the lamp's brightness the two microphone lights get: whatever `brightness` says, a muted
+#: microphone is never shown by a dark lamp.
+MIC_LEAST = 0.05
 MIC_OPEN_FLASH = 0.12
 #: The steady light that says the sound is off: plainly lit, and plainly not the muted microphone's full light (as the
 #: eye sees it; a single LED is given 13 % of its power).

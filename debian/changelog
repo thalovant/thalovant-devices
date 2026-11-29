@@ -15,6 +15,8 @@ thalovant-devices (0.13.3) unstable; urgency=medium
   * Mark 1: a face that cannot be drawn on is given its usual eyes and an
     empty mouth, and a line lost on the way is drawn again, before the
     microphone is opened.  A line lost while muted starts "shown" over.
+  * The muted and "may be open" lights are never dark, even at brightness 0,
+    and a command before the first frame cannot unmute by toggling.
   * "mark1 status" never says both "muted" and "may be open".
 
  -- Thalovant <hello@thalovant.com>  Sun, 29 Nov 2026 09:01:51 -0500

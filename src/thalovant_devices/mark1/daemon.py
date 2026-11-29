@@ -127,6 +127,7 @@ class Mark1Service:
                                                           tell=self.actions.mic,
                                                           satellite=lambda: satellite_instance(control_path))
         self.mute.opening = self._show_opening
+        self.mute.drawn(False)                      # there is a face, and it has not said muted yet
         #: What this tick is drawing from.
         self._frame: Optional[tuple] = None
         #: `link.lost` as of the last tick.

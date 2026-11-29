@@ -37,6 +37,13 @@ class DeviceError(RuntimeError):
 Rgb = Tuple[int, int, int]
 
 
+def _scale(brightness: float, mode: str) -> float:
+    """The share of full power the configured brightness leaves `mode`."""
+    if mode in (indicator.MUTED, indicator.MIC_OPEN):
+        return max(brightness, indicator.MIC_LEAST)
+    return brightness
+
+
 class PwmLamp:
     """A single LED on a GPIO pin, dimmed by software PWM (gpiozero)."""
 
@@ -59,7 +66,7 @@ class PwmLamp:
              urgent: bool = False, steady: bool = False) -> bool:
         if level is None:
             level = indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
-        value = round(indicator.duty(level) * self.scale, 3)
+        value = round(indicator.duty(level) * _scale(self.scale, mode), 3)
         if value != self._value:
             self.device.value = value
             self._value = value
@@ -84,9 +91,10 @@ class RgbLamp:
         self.speaking_color = speaking_color
         self._mode: Optional[tuple] = None
         self._dim = 1.0                           # the share of full power night leaves a quiet signal
+        self._shown_as = indicator.OFF            # what the write under way is for
 
     def _scaled(self, rgb: Rgb, factor: float = 1.0) -> Rgb:
-        k = self.scale * factor * self._dim
+        k = _scale(self.scale, self._shown_as) * factor * self._dim
         return (int(rgb[0] * k), int(rgb[1] * k), int(rgb[2] * k))
 
     def _signal(self, mode: str, urgent: bool) -> Rgb:
@@ -109,6 +117,7 @@ class RgbLamp:
         if key == self._mode:
             return True
         self._dim = indicator.duty(dim)
+        self._shown_as = mode
         if steady:
             ok = self.driver.apply(None, self._signal(mode, urgent), ktd202x.ON)
         elif mode in indicator.TURN:
@@ -206,7 +215,7 @@ class MulticolorLamp:
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
              urgent: bool = False, steady: bool = False) -> bool:
         seen = level if level is not None else indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
-        level = int(round(indicator.duty(seen) * self.scale * self.maximum))
+        level = int(round(indicator.duty(seen) * _scale(self.scale, mode) * self.maximum))
         if level <= 0:
             if self._level != 0 and self._write("brightness", "0"):
                 self._level = 0

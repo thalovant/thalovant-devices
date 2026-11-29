@@ -475,6 +475,38 @@ class HoldTests(Base):
         service.button_up()
         self.assert_still_muted(mute)
 
+    def test_a_lamp_turned_all_the_way_down_still_shows_the_microphone(self):
+        device = mock.Mock()
+        pwm = lamps.PwmLamp(device, brightness=0.0)
+        pwm.show(indicator.MUTED, 0.0, pulse=True, color=(0, 255, 0))
+        self.assertGreater(device.value, 0)
+        pwm.show(indicator.LISTEN, 0.0, pulse=False, color=(0, 255, 0))
+        self.assertEqual(device.value, 0)                          # the rest stays as dark as asked
+        written = []
+
+        class Driver:
+            def apply(self, pattern, rgb, lit):
+                written.append(tuple(rgb))
+                return True
+
+            def off(self):
+                return True
+
+        rgb = lamps.RgbLamp(Driver(), brightness=0.0)
+        for mode in (indicator.MUTED, indicator.MIC_OPEN, indicator.LISTEN):
+            rgb.show(mode, 0.0, pulse=False, color=(0, 255, 0))
+        self.assertTrue(any(written[0]) and any(written[1]))
+        self.assertFalse(any(written[2]))
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in (("multi_index", "blue green red\n"), ("max_brightness", "192\n"),
+                               ("multi_intensity", "0 0 0\n"), ("brightness", "0\n")):
+                Path(folder, name).write_text(text)
+            multi = lamps.MulticolorLamp(folder, brightness=0.0)
+            self.assertTrue(multi.show(indicator.MUTED, 0.0, pulse=True, color=(0, 255, 0)))
+            self.assertGreater(int(Path(folder, "brightness").read_text()), 0)
+            multi.show(indicator.LISTEN, 0.0, pulse=False, color=(0, 255, 0))
+            self.assertEqual(Path(folder, "brightness").read_text().strip(), "0")
+
     def test_a_decision_made_late_is_still_about_the_moment_of_the_press(self):
         self.pw.load("open")
         service, mute = self.service()
@@ -867,11 +899,15 @@ class SatelliteTests(Base):
             def __init__(inner, *args, **kwargs):
                 built.update(kwargs)
 
+            def drawn(inner, muted):
+                built["drawn"] = muted
+
         with mock.patch.object(aiy, "MicMute", Real), mock.patch.object(aiy.PwmLamp, "on_pin", return_value=Lamp()), \
                 mock.patch.dict(sys.modules, {"gpiozero": mock.MagicMock()}):
             aiy_service = aiy.build(cfg.aiy, Path("/nowhere/s"), lambda: path)
         self.addCleanup(aiy_service.actions.close)
         self.assertEqual(built["satellite"](), satellite_instance(path))
+        self.assertIs(built["drawn"], False)                       # a lamp that has not said muted yet
 
 
 class NeverClaimedOpenTests(Base):
@@ -1327,6 +1363,16 @@ class KnobTests(Base):
         self.pw.calls.clear()
         service.link.lost += 1                                     # perhaps the very line that showed it
         self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
+
+    def test_two_commands_before_the_first_frame_never_open(self):
+        self.pw.load("open")
+        service = self.daemon()
+        self.assertTrue(service._command({"cmd": "mute", "value": "on"}, self.now[0])["ok"])
+        self.now[0] += SEEN_SECONDS + 0.5                          # read muted for long enough, never drawn
+        self.mute._silent_at = self.now[0]
+        self.pw.calls.clear()
+        self.assertTrue(service._command({"cmd": "mute", "value": "toggle"}, self.now[0])["ok"])
         self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
 
     def test_a_face_that_is_not_drawn_on_does_not_say_muted(self):
