@@ -1,20 +1,27 @@
 # SPDX-FileCopyrightText: 2026 Thalovant
 # SPDX-License-Identifier: Apache-2.0
 import json
+import os
 import random
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from tests.harness import Bench, doc, needs_firmware
 from tests.pipewire import DUMMY, RAW, PipeWire, recorded
 from thalovant_devices import config, indicator, lamps, state
+from thalovant_devices.aiy import daemon as aiy
 from thalovant_devices.aiy import ktd202x
+from thalovant_devices.mark1 import protocol
 from thalovant_devices.mark1.daemon import Mark1Service
-from thalovant_devices.mute import (COMMAND_TIMEOUT, PUSH_SECONDS, REASSERT_SECONDS, SETTLE_SECONDS, STALE_SECONDS,
-                                    MicMute, microphones_in)
+from thalovant_devices.mute import (COMMAND_TIMEOUT, IDLE_SECONDS, PUSH_SECONDS, REASSERT_SECONDS, SEEN_SECONDS,
+                                    SETTLE_SECONDS, STALE_SECONDS, MicMute, microphones_in, satellite_instance)
 
 VIRTUAL, BY_HAND = "array_source.speech", "array_source.all"
 
@@ -53,6 +60,7 @@ class MuteTests(Base):
         self.assertEqual((mute.muted, mute.off, mute.unsure, self.told, self.keep.exists()),
                          (True, True, False, [True], True))
         self.assertTrue(self.pw.all_silent())
+        self.now[0] += SEEN_SECONDS + 0.1
         self.assertTrue(mute.toggle())
         self.assertTrue(self.pw.hears(RAW) and self.pw.hears(DUMMY))
         self.assertEqual((mute.muted, mute.off, mute.unsure, self.told, self.keep.exists()),
@@ -320,7 +328,7 @@ class UnmuteTests(Base):
         self.again(mute)
         self.assertEqual((mute.off, self.pw.opening_writes()), (True, []))
 
-    def test_a_held_button_does_the_opposite_of_what_is_shown(self):
+    def test_a_toggle_mutes_a_warning_and_opens_only_what_has_been_shown_muted(self):
         mute = self.muted()
         self.pw.load("open")
         self.pw.down = True
@@ -328,53 +336,417 @@ class UnmuteTests(Base):
             self.again(mute)
         self.assertTrue(mute.unsure)
         with self.assertLogs("thalovant.devices.mute", level="ERROR"):
-            mute.toggle()                                          # "may be open": a hold mutes, it never opens
+            mute.toggle()                                          # "may be open": a toggle mutes, it never opens
         self.assertEqual((mute.muted, self.keep.exists()), (True, True))
         self.pw.down = False
         self.assertTrue(mute.toggle())
         self.assertEqual((mute.muted, mute.off), (True, True))     # still the mute: it was not shown as muted yet
         self.assertTrue(mute.toggle())
+        self.assertEqual((mute.muted, mute.off), (True, True))     # nor long enough to have been seen
+        self.now[0] += SEEN_SECONDS + 0.1
+        self.assertTrue(mute.toggle())
         self.assertEqual((mute.muted, mute.off), (False, False))
+
+
+class HoldTests(Base):
+    """A hold is about what was on the lamp when the button went down, not what is on it three seconds later."""
+
+    def service(self):
+        cfg, _ = config.validate({"aiy": {}})
+        mute = self.make()
+        service = lamps.IndicatorService(cfg.aiy, Lamp(), Path("/nowhere/s"), Path("/nowhere/c"),
+                                         actions=FakeActions(), button_action="action", mute=mute)
+        service._mono = lambda: self.now[0]
+        return service, mute
+
+    def look(self, mute, after=REASSERT_SECONDS + 0.1):
+        mute._next = 0.0                                           # however far apart the looks have grown
+        self.again(mute, after)
+
+    def hold_ends(self, service, rest=0.9):
+        self.now[0] += rest
+        service.button_held()
+        service.button_up()
+
+    def assert_still_muted(self, mute):
+        self.assertEqual((mute.muted, self.keep.exists(), self.pw.all_silent()), (True, True, True))
+        self.assertEqual(self.pw.opening_writes(), [])
+
+    def test_a_hold_begun_on_the_warning_at_a_start_never_opens(self):
+        # The satellite is not recording yet; it starts while the button is down, and the next look finds the mute.
+        self.keep.write_text("muted\n")
+        self.pw.load("never-run")
+        for name in (RAW, DUMMY):
+            self.pw.never_ran(name)
+        service, mute = self.service()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute)
+        self.assertEqual((mute.off, mute.unsure), (False, True))
+        service.button_down()
+        self.pw.run_node(RAW)
+        self.look(mute)
+        self.assertEqual((mute.off, mute.unsure), (True, False))   # solid while the button is still down
+        self.hold_ends(service)
+        self.assert_still_muted(mute)
+
+    def test_a_hold_begun_on_the_warning_after_a_restart_never_opens(self):
+        self.pw.load("muted")
+        self.keep.write_text("muted\n")
+        service, mute = self.service()
+        self.look(mute)
+        self.pw.load("lost-mute")
+        self.pw.deaf = True
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute)
+        self.assertTrue(mute.unsure)
+        service.button_down()
+        self.pw.deaf = False
+        self.look(mute)                                            # the repair takes while the button is down
+        self.assertTrue(mute.off)
+        self.hold_ends(service)
+        self.assert_still_muted(mute)
+
+    def test_a_second_hold_during_a_slow_first_mute_does_not_undo_it(self):
+        self.pw.load("open")
+        self.pw.deaf = self.pw.wpctl_fails = True
+        service, mute = self.service()
+        service.button_down()
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.hold_ends(service, 3.0)
+        service.button_down()                                      # "it did not work": held again
+        self.pw.deaf = self.pw.wpctl_fails = False
+        self.look(mute)                                            # the first mute takes meanwhile
+        self.assertTrue(mute.off)
+        self.hold_ends(service)
+        self.assertEqual((mute.muted, self.pw.all_silent()), (True, True))
+
+    def solid(self, lead):
+        """A mute shown for `lead` seconds when the button goes down."""
+        self.pw.load("open")
+        service, mute = self.service()
+        self.assertTrue(mute.set(True))
+        left = lead
+        while left > 0:
+            step = min(left, REASSERT_SECONDS)
+            self.look(mute, step)
+            left -= step
+        service.button_down()
+        return service, mute
+
+    def test_muted_shown_before_the_press_is_opened_by_the_hold(self):
+        for lead in (SEEN_SECONDS + 0.05, 10.0, 3600.0):
+            service, mute = self.solid(lead)
+            self.look(mute, 2.1)
+            self.hold_ends(service)
+            self.assertEqual((mute.muted, mute.off, self.pw.hears(RAW)), (False, False, True), lead)
+
+    def test_muted_shown_only_just_before_the_press_is_not(self):
+        service, mute = self.solid(SEEN_SECONDS - 0.2)
+        self.hold_ends(service, 3.0)
+        self.assertEqual((mute.muted, self.pw.all_silent()), (True, True))
+
+    def test_a_warning_that_came_and_went_during_the_hold_keeps_the_mute(self):
+        service, mute = self.solid(10.0)
+        self.pw.down = True
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute, 1.0)
+        self.pw.down = False
+        self.look(mute, 1.0)
+        self.assertTrue(mute.off)
+        self.hold_ends(service, 1.0)
+        self.assertEqual((mute.muted, self.pw.all_silent()), (True, True))
+
+    def test_a_claim_that_lapsed_unseen_starts_over(self):
+        service, mute = self.solid(10.0)
+        self.now[0] += STALE_SECONDS + 1.0                          # nothing looked: the lamp stopped saying muted
+        self.assertFalse(mute.off)
+        self.look(mute, 0.0)
+        self.hold_ends(service, 0.5)
+        self.assertEqual(mute.muted, True)
+
+    def test_a_hold_told_late_is_still_about_the_press(self):
+        self.pw.load("open")
+        service, mute = self.service()
+        service.button_down()
+        self.assertTrue(mute.set(True))                            # muted just after the press, by another hand
+        for _ in range(4):
+            self.look(mute, 2.0)
+        self.hold_ends(service, 0.0)                               # the hold is reported eight seconds late
+        self.assertEqual(mute.muted, True)
+
+
+class UnreadableTests(Base):
+    """Nodes that cannot be read: nothing has recorded from them since they were made."""
+
+    def seconds(self, mute, seconds, step=0.1):
+        """The daemon's loop for a while; the tools run, counted."""
+        self.pw.calls.clear()
+        shown = []
+        for _ in range(int(round(seconds / step))):
+            self.again(mute, step)
+            shown.append((self.now[0], mute.off))
+        counts = Counter(c[0] for c, _, _ in self.pw.calls)
+        return counts, shown
+
+    def at_a_start(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("never-run")
+        for name in (RAW, DUMMY):
+            self.pw.never_ran(name)
+        return self.make()
+
+    def test_a_warning_that_lasts_costs_little(self):
+        mute = self.at_a_start()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            counts, shown = self.seconds(mute, 29.0)
+        self.assertFalse(any(off for _, off in shown))
+        # One push to tell them, then a single `pw-dump` each time, further and further apart.
+        self.assertEqual((counts["wpctl"], counts["pw-cli"]), (2, 2))
+        self.assertLessEqual(counts["pw-dump"], 3 + 6)
+        counts, _ = self.seconds(mute, 60.0)
+        # Two tellings (every half minute), each with its readings and a quicker look or two after it.
+        self.assertLessEqual(counts["pw-dump"], 60 / IDLE_SECONDS + 2 * 6)
+        self.assertLessEqual(counts["pw-cli"], 2 * 2)
+
+    def test_muted_is_shown_soon_after_something_records(self):
+        mute = self.at_a_start()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.seconds(mute, 40.0)
+        self.pw.run_node(RAW)
+        counts, shown = self.seconds(mute, IDLE_SECONDS + 0.2)
+        self.assertTrue(mute.off)
+        counts, shown = self.seconds(mute, 10.0)
+        self.assertTrue(all(off for _, off in shown))
+        self.assertGreaterEqual(counts["pw-dump"], 4)              # every two seconds again
+
+    def test_a_node_at_work_that_will_not_take_it_is_tried_at_every_look(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("lost-mute")
+        self.pw.deaf = True
+        mute = self.make()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            counts, _ = self.seconds(mute, 20.0)
+        self.assertGreaterEqual(counts["pw-cli"], 9)
+
+    def second_microphone(self):
+        """The satellite records from the card; a second microphone, linked to nothing, has never run."""
+        self.keep.write_text("muted\n")
+        self.pw.load("second-unrecorded")
+        self.pw.never_ran(DUMMY)
+        self.assertFalse(self.pw.linked(DUMMY))
+        return self.make()
+
+    def test_a_microphone_nothing_is_linked_to_does_not_keep_muted_from_being_shown(self):
+        mute = self.second_microphone()
+        counts, shown = self.seconds(mute, 29.0)
+        self.assertTrue(all(off for _, off in shown[1:]))
+        self.assertTrue(self.pw.all_silent())                      # it was told all the same
+        self.assertEqual((counts["wpctl"], counts["pw-cli"]), (1, 1))
+        counts, shown = self.seconds(mute, 31.0)
+        self.assertTrue(all(off for _, off in shown))              # being told again changes nothing
+        self.assertLessEqual(counts["pw-cli"], 2)
+
+    def test_a_hold_pressed_too_soon_does_not_end_what_is_shown(self):
+        mute = self.second_microphone()
+        self.seconds(mute, 6.0)
+        self.pw.calls.clear()
+        seen = []
+        self.pw.watch = lambda command: seen.append(mute.off)
+        self.assertTrue(mute.set(True))                            # asked again: told again, and shown muted throughout
+        self.assertEqual(set(seen), {True})
+        self.assertEqual(len(self.pw.told()), 1)
+
+    def test_and_a_hold_can_open_the_microphones_again(self):
+        mute = self.second_microphone()
+        self.seconds(mute, 6.0)
+        self.assertTrue(mute.toggle(3.0))
+        self.assertEqual((mute.muted, mute.off), (False, False))
+        self.assertTrue(self.pw.hears(RAW) and self.pw.hears(DUMMY))
+
+    def test_it_counts_from_the_moment_something_links_to_it(self):
+        mute = self.second_microphone()
+        self.seconds(mute, 6.0)
+        self.pw.tell_node(DUMMY, mute=False, soft=False)           # and what it was told did not hold
+        self.pw.deaf = True
+        self.pw.run_node(DUMMY)
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            counts, shown = self.seconds(mute, REASSERT_SECONDS + 0.1)
+        self.assertEqual((mute.off, mute.unsure), (False, True))
+        self.pw.deaf = False
+        self.seconds(mute, REASSERT_SECONDS + 0.1)
+        self.assertEqual((mute.off, self.pw.all_silent()), (True, True))
+
+    def test_without_one_microphone_read_muted_nothing_is_claimed(self):
+        mute = self.at_a_start()
+        self.pw.unlink(RAW)                                        # no echo canceller: nothing linked at all
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            _, shown = self.seconds(mute, 30.0)
+        self.assertFalse(any(off for _, off in shown))
+
+    def test_numbers_given_again_after_a_restart_are_new_nodes(self):
+        mute = self.second_microphone()
+        self.seconds(mute, 6.0)
+        self.pw.load("second-unrecorded")                          # PipeWire again: same numbers, another start
+        self.pw.never_ran(DUMMY)
+        next(i for i in self.pw.graph if i["type"].endswith(":Core"))["info"]["cookie"] += 1
+        counts, _ = self.seconds(mute, REASSERT_SECONDS + 0.1)
+        self.assertEqual(counts["pw-cli"], 1)                      # told at once, not in half a minute
+
+
+class SatelliteTests(Base):
+    """The satellite is told what the microphone is, whenever that is first seen."""
+
+    def make_told(self):
+        self.instance = ["first"]
+        return MicMute(lambda: 1000, self.keep, tell=self.told.append, satellite=lambda: self.instance[0],
+                       run=self.pw, clock=lambda: self.now[0], sleep=self.slept.append)
+
+    def look(self, mute, times=1):
+        for _ in range(times):
+            mute._next = 0.0
+            self.again(mute)
+
+    def test_a_mute_kept_from_before_the_start_once_and_again_when_the_satellite_starts_anew(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("muted")
+        mute = self.make_told()
+        self.look(mute, 3)
+        self.assertEqual(self.told, [True])
+        self.pw.load("lost-mute")                                  # PipeWire again: the satellite knows already
+        self.look(mute, 2)
+        self.assertEqual(self.told, [True])
+        self.instance[0] = "second"
+        self.look(mute, 3)
+        self.assertEqual(self.told, [True, True])
+
+    def test_not_before_there_is_a_satellite(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("muted")
+        mute = self.make_told()
+        self.instance[0] = None
+        self.look(mute, 2)
+        self.assertEqual(self.told, [])
+        self.instance[0] = "first"
+        self.look(mute, 2)
+        self.assertEqual(self.told, [True])
+
+    def test_a_mute_and_an_unmute_that_take_only_later(self):
+        mute = self.make_told()
+        self.pw.deaf = self.pw.wpctl_fails = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            mute.set(True)
+        self.assertEqual(self.told, [])
+        self.pw.deaf = self.pw.wpctl_fails = False
+        self.look(mute, 3)
+        self.assertEqual(self.told, [True])
+        self.pw.deaf = self.pw.wpctl_fails = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            mute.set(False)
+        self.assertEqual(self.told, [True])
+        self.pw.deaf = self.pw.wpctl_fails = False
+        self.look(mute, 3)
+        self.assertEqual(self.told, [True, False])
+
+    def test_told_once_by_a_press_that_takes_at_once(self):
+        mute = self.make_told()
+        mute.set(True)
+        self.look(mute, 3)
+        self.assertEqual(self.told, [True])
+
+    def test_a_start_of_the_satellite_is_a_new_control_file(self):
+        path = self.keep.with_name("control.json")
+        self.assertIsNone(satellite_instance(path))
+        path.write_text("{}")
+        first = satellite_instance(lambda: path)
+        self.assertEqual(satellite_instance(path), first)
+        anew = path.with_suffix(".tmp")
+        anew.write_text("{}")
+        os.replace(anew, path)
+        self.assertNotEqual(satellite_instance(path), first)
+
+    def test_both_daemons_ask_about_the_satellite(self):
+        path = self.keep.with_name("control.json")
+        path.write_text("{}")
+        cfg, _ = config.validate({"mark1": {}, "aiy": {"enabled": "true"}})
+        service = Mark1Service(cfg.mark1, Path("/nowhere/s"), path, socket_path=None,
+                               level_path=self.keep.with_name("level"))
+        self.addCleanup(service.actions.close)
+        self.assertEqual(service.mute.satellite(), satellite_instance(path))
+        built = {}
+
+        class Real:
+            def __init__(inner, *args, **kwargs):
+                built.update(kwargs)
+
+        with mock.patch.object(aiy, "MicMute", Real), mock.patch.object(aiy.PwmLamp, "on_pin", return_value=Lamp()), \
+                mock.patch.dict(sys.modules, {"gpiozero": mock.MagicMock()}):
+            aiy_service = aiy.build(cfg.aiy, Path("/nowhere/s"), lambda: path)
+        self.addCleanup(aiy_service.actions.close)
+        self.assertEqual(built["satellite"](), satellite_instance(path))
 
 
 class NeverClaimedOpenTests(Base):
     def test_whatever_happens_muted_is_never_said_of_an_open_microphone(self):
-        """Restarts, lost mutes, a PipeWire that is away or takes nothing, holds of the button: at every tool run and
-        after every step, `off` implies silence, and while a mute is wanted nothing that opens a node is written."""
+        """Restarts, lost mutes, a PipeWire that is away or takes nothing, recorders that come and go, holds of the
+        button of any age: `off` implies that nothing is heard, a mute never writes what opens a node, and a hold
+        opens only where muted was shown from before the button went down."""
         chance = random.Random(11)
         mute = self.make()
-        broken = []
+        broken, since, opened_by_a_hold = [], [None], 0
 
         def look(*_):
-            if mute.off and not self.pw.all_silent():
+            if mute.off and not self.pw.nothing_heard():
                 broken.append(("claimed", step, event))
 
-        for step in range(600):
-            event = chance.choice(("restart", "lose", "down", "deaf", "heal", "toggle", "look", "look", "look"))
+        for step in range(1500):
+            event = chance.choice(("restart", "lose", "down", "deaf", "heal", "hold", "hold", "record",
+                                   "look", "look", "look", "look"))
             if event == "restart":
-                self.pw.load(chance.choice(("open", "muted", "lost-mute", "node-only-mute")))
+                shape = chance.choice(("open", "muted", "lost-mute", "node-only-mute", "second-unrecorded"))
+                self.pw.load(shape)
+                if shape == "second-unrecorded":
+                    self.pw.never_ran(DUMMY)
                 # What changed behind the daemon's back is claimed until its next look: look at once.
+                mute._next = 0.0
                 self.again(mute)
             elif event == "lose":
                 self.pw.tell_node(chance.choice((RAW, DUMMY)), mute=False, soft=False)
+                mute._next = 0.0
+                self.again(mute)
+            elif event == "record":
+                self.pw.run_node(chance.choice((RAW, DUMMY)))
+                mute._next = 0.0
                 self.again(mute)
             elif event in ("down", "deaf"):
                 setattr(self.pw, event, True)
             elif event == "heal":
                 self.pw.down = self.pw.deaf = False
             self.pw.watch = look
-            writes = len(self.pw.calls)
-            if event == "toggle":
-                mute.toggle()
-            self.again(mute)
+            before = len(self.pw.calls)
+            if event == "hold":
+                began = chance.choice((0.0, 3.0, 8.0))
+                shown, wanted = since[0], mute.muted
+                now = self.now[0]
+                mute.toggle(began)
+                if wanted and not mute.muted:
+                    opened_by_a_hold += 1
+                    if shown is None or now - shown < began + SEEN_SECONDS:
+                        broken.append(("opened by a hold", step, (shown, now, began)))
+                before = len(self.pw.calls)
+            self.again(mute, chance.choice((0.3, REASSERT_SECONDS + 0.1, IDLE_SECONDS + 0.1)))
             if mute.muted:
-                opened = [c for c in self.pw.opening_writes() if c in [x for x, _, _ in self.pw.calls[writes:]]]
+                opened = [c for c in self.pw.opening_writes() if c in [x for x, _, _ in self.pw.calls[before:]]]
                 if opened:
                     broken.append(("opened", step, opened))
             look()
+            if not mute.off:
+                since[0] = None
+            elif since[0] is None:
+                since[0] = self.now[0]
             self.pw.watch = None
             self.pw.calls.clear()
         self.assertEqual(broken[:5], [])
+        self.assertGreater(opened_by_a_hold, 10)                   # and holds do open microphones in this run
 
 
 class FakeActions:
@@ -391,7 +763,7 @@ class FakeMute:
     def __init__(self):
         self.muted = self.off = self.unsure = False
 
-    def toggle(self):
+    def toggle(self, began=0.0):
         self.muted = self.off = not self.muted
 
     def keep(self):
@@ -533,6 +905,7 @@ class MayBeOpenLampTests(Base):
             self.assertEqual((Path(tmp) / "brightness").read_text(), "0")
 
     def test_a_press_starts_no_turn_and_a_hold_mutes(self):
+        # (When the hold is reported is `HoldTests`' matter.)
         self.keep.write_text("muted\n")
         self.pw.down = True
         service = self.service()
@@ -613,6 +986,91 @@ class DaemonTests(Base):
         service.tick(state.parse(doc("listening"), alive=True), 1.5)
         self.assertEqual((service.director.mic_muted, service.director.mic_open), (True, False))
         self.assertEqual(service._command({"cmd": "mute", "value": "off"}, 1.6), {"ok": True, "muted": False})
+
+
+class KnobTests(Base):
+    def daemon(self):
+        cfg, _ = config.validate({"mark1": {}})
+        self.mute = self.make()
+        service = Mark1Service(cfg.mark1, Path("/nowhere/s"), Path("/nowhere/c"), socket_path=None,
+                               level_path=self.keep.with_name("level"), mute=self.mute)
+        self.addCleanup(service.actions.close)
+        return service
+
+    def tick(self, service):
+        service.tick(state.parse(doc("listening"), alive=True), self.now[0])
+
+    def look(self, after=REASSERT_SECONDS + 0.1):
+        self.mute._next = 0.0
+        self.again(self.mute, after)
+
+    def knob(self, service, ago=0.0):
+        """The firmware's report of a held knob, heard `ago` seconds before the daemon gets to it."""
+        service.events.put((protocol.MUTE, protocol.Event(protocol.MUTE, at=time.monotonic() - ago)))
+        self.tick(service)
+
+    def test_a_warning_that_turned_solid_while_the_knob_was_down_stays_muted(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("lost-mute")
+        self.pw.deaf = True
+        service = self.daemon()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look()
+        self.pw.deaf = False
+        self.look()                                                # solid, two seconds into the hold
+        self.now[0] += 1.0
+        self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.all_silent(), self.pw.opening_writes()), (True, True, []))
+
+    def test_a_report_the_daemon_gets_to_late_is_about_the_knob_as_it_went_down(self):
+        self.pw.load("open")
+        service = self.daemon()
+        self.mute.set(True)
+        for _ in range(4):
+            self.look(2.0)                                         # shown for eight seconds
+        self.knob(service, ago=10.0)                               # but the knob went down thirteen seconds ago
+        self.assertTrue(self.mute.muted)
+
+    def test_a_knob_held_on_a_muted_face_opens_it_and_the_face_changes_first(self):
+        self.pw.load("open")
+        service = self.daemon()
+        self.mute.set(True)
+        for _ in range(3):
+            self.look(2.0)
+        self.tick(service)
+        self.assertTrue(service.director.mic_muted)
+        order = []
+        draw = service.director.tick
+
+        def drawn(snap, now):
+            order.append(("face", service.director.mic_muted or service.director.mic_open))
+            return draw(snap, now)
+
+        service.director.tick = drawn
+        self.pw.watch = lambda command: order.append((command[0], not self.pw.all_silent()))
+        self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.hears(RAW)), (False, True))
+        first_write = next(i for i, (what, _) in enumerate(order) if what in ("wpctl", "pw-cli"))
+        self.assertIn(("face", False), order[:first_write])
+
+    def test_mark1_mute_off_changes_the_face_first_too(self):
+        service = self.daemon()
+        self.mute.set(True)
+        self.tick(service)
+        order = []
+        draw = service.director.tick
+        service.director.tick = lambda snap, now: (order.append(service.director.mic_muted), draw(snap, now))
+        self.pw.watch = lambda command: order.append(command[0])
+        self.assertTrue(service._command({"cmd": "mute", "value": "off"}, self.now[0])["ok"])
+        self.assertLess(order.index(False), order.index("wpctl"))
+
+    def test_a_face_that_cannot_be_redrawn_does_not_keep_the_microphone_shut(self):
+        mute = self.make()
+        mute.set(True)
+        mute.opening = mock.Mock(side_effect=RuntimeError("no faceplate"))
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertTrue(mute.set(False))
+        self.assertTrue(self.pw.hears(RAW))
 
 
 @needs_firmware

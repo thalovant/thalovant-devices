@@ -9,7 +9,8 @@ The graph is what `pw-dump` printed on PipeWire 1.4.2 with WirePlumber 0.5.8 ove
   only when that is a change. On any other node it writes the node's `mute` alone.
 * A node applies `softMute` once it has been told any soft value, and `mute` while it was last told `mute` alone.
 * `pw-cli set-param` writes the node. It succeeds whether or not anything changed.
-* A node nothing has recorded from keeps publishing the flags it was made with.
+* A node nothing has recorded from keeps publishing the flags it was made with. Recorded from, it runs, is linked to
+  its recorder and publishes what it holds; left alone it goes back to idle.
 """
 
 import json
@@ -49,11 +50,11 @@ class PipeWire:
 
     @staticmethod
     def _own(item):
-        listed = item["info"]["params"].get("Props") or []
+        listed = (item["info"].get("params") or {}).get("Props") or []
         return listed[0] if listed else None
 
     def node(self, name):
-        return next(i for i in self.graph if i["info"]["props"].get("node.name") == name)
+        return next(i for i in self.graph if i["info"].get("props", {}).get("node.name") == name)
 
     def by_id(self, ident):
         return next((i for i in self.graph if i["id"] == int(ident)), None)
@@ -67,7 +68,7 @@ class PipeWire:
                     if r["direction"] == "Input" and r["device"] == props["card.profile.device"])["props"]
 
     def microphones(self):
-        return [i for i in self.graph if i["info"]["props"].get("node.name") in (RAW, DUMMY)]
+        return [i for i in self.graph if i["info"].get("props", {}).get("node.name") in (RAW, DUMMY)]
 
     def hears(self, name):
         """Whether sound gets through the node."""
@@ -76,6 +77,12 @@ class PipeWire:
 
     def all_silent(self):
         return not any(self.hears(i["info"]["props"]["node.name"]) for i in self.microphones())
+
+    def nothing_heard(self):
+        """Whether no sound gets through a node that anything could be hearing."""
+        heard = [i["info"]["props"]["node.name"] for i in self.microphones()]
+        return not any(self.hears(n) for n in heard
+                       if self.linked(n) or self.node(n)["info"].get("state") != "suspended")
 
     # -- what happens -------------------------------------------------------------------------
 
@@ -97,13 +104,29 @@ class PipeWire:
         self._publish(ident)
 
     def never_ran(self, name):
-        self.never_run.add(self.node(name)["id"])
+        item = self.node(name)
+        self.never_run.add(item["id"])
+        item["info"]["state"] = "suspended"
+
+    def linked(self, name):
+        ident = self.node(name)["id"]
+        return any(i["info"].get("output-node-id") == ident for i in self.graph if i["type"].endswith(":Link"))
 
     def run_node(self, name):
-        """Something records from it: it publishes what it holds."""
-        ident = self.node(name)["id"]
+        """Something records from it: it runs, and publishes what it holds."""
+        item = self.node(name)
+        ident = item["id"]
         self.never_run.discard(ident)
+        item["info"]["state"] = "running"
+        if not self.linked(name):
+            self.graph.append({"id": 900 + ident, "type": "PipeWire:Interface:Link",
+                               "info": {"output-node-id": ident, "input-node-id": 999, "props": {}}})
         self._publish(ident)
+
+    def unlink(self, name):
+        ident = self.node(name)["id"]
+        self.graph = [i for i in self.graph
+                      if not (i["type"].endswith(":Link") and i["info"].get("output-node-id") == ident)]
 
     # -- the tools ----------------------------------------------------------------------------
 

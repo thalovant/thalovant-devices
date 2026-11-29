@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from .. import config as configuration
-from ..mute import KEEP_DIR, MicMute
+from ..mute import KEEP_DIR, MicMute, satellite_instance
 from ..control import Actions, ControlClient
 from ..runtime import Stopper, nothing_to_do, run_loop, setup_logging
 from ..state import StateReader
@@ -39,6 +39,8 @@ LEVEL_FILE = "/var/lib/thalovant-devices/mark1.json"
 #: At least this long between two hardware resets of the Arduino.
 RESET_EVERY = 300.0
 TICK_SECONDS = 0.05
+#: How long the knob has been held when our firmware reports it (`MUTE_HOLD_TIME` in the firmware).
+KNOB_HOLD_SECONDS = 3.0
 #: While it speaks: the mouth is only as close to the sound as the loop is quick.
 SPEAKING_TICK_SECONDS = 0.02
 
@@ -119,7 +121,11 @@ class Mark1Service:
                                  trusted=lambda: configuration.is_local_serial(self._device))
         #: The microphone's mute: asked by `mark1 mute`, or by a firmware that reports a held knob.
         self.mute = mute if mute is not None else MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-mark1",
-                                                          tell=self.actions.mic)
+                                                          tell=self.actions.mic,
+                                                          satellite=lambda: satellite_instance(control_path))
+        self.mute.opening = self._show_opening
+        #: What this tick is drawing from.
+        self._frame: Optional[tuple] = None
         self.director.weather._ask = self.actions.ask_quietly
         self.director.schedule.fetch = self.actions.alarms
         self._socket_path = socket_path
@@ -139,7 +145,16 @@ class Mark1Service:
 
     # -- the loop --------------------------------------------------------------------------------
 
+    def _show_opening(self) -> None:
+        """An unmute asked for here (the knob, `mark1 mute`) is carried out within a tick: the face stops saying muted
+        before the microphone is opened, not after."""
+        if self._frame is None:
+            return
+        self.director.mic_muted = self.director.mic_open = False
+        self.director.tick(*self._frame)
+
     def tick(self, snap: Any, now: float) -> None:
+        self._frame = (snap, now)
         while True:
             try:
                 kind, event = self.events.get_nowait()
@@ -148,7 +163,7 @@ class Mark1Service:
             if kind == "silent":
                 self._silent(now)
             if kind == protocol.MUTE and self.cfg.buttons.enabled:
-                self.mute.toggle()
+                self.mute.toggle(KNOB_HOLD_SECONDS + max(0.0, time.monotonic() - event.at))
             self.director.handle(kind, event, now)
         while True:
             try:

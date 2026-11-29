@@ -261,6 +261,8 @@ class IndicatorService:
         self._blend_seconds = 0.0
         self._last: Optional[Tuple[float, Rgb]] = None
         self._held = False
+        #: When the button last went down: what a hold does depends on what the lamp showed then.
+        self._down_at: Optional[float] = None
         self._flash_until = 0.0
         self.mode = indicator.OFF
         self._since = 0.0
@@ -271,13 +273,15 @@ class IndicatorService:
     # With a mute, a press is told when the button is let go: until then it may become a hold.
     def button_down(self) -> None:
         self._held = False
+        self._down_at = self._mono()
 
     def button_held(self) -> None:
         """The button has been down for the mute's time (called from the button's own thread)."""
         self._held = True
         if self.mute is not None:
             self._flash_until = 0.0
-            self.mute.toggle()
+            self.mute.toggle(self._mono() - self._down_at if self._down_at is not None
+                             else float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
 
     def button_up(self) -> None:
         if not self._held:

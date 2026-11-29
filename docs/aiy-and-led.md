@@ -63,8 +63,8 @@ this daemon's default, say on until the turn ends.) `extras: false` leaves only 
 Holding the button for `mute_hold_seconds` (3) mutes the board's PipeWire capture nodes: every program that records
 through PipeWire then hears silence (one that opens the ALSA device itself is not stopped). It needs PipeWire.
 
-* **Solid means the microphone was read to be muted**: both mute flags of every capture node set, as `pw-dump` shows
-  them. What `wpctl get-volume` shows is not enough: a start of PipeWire or WirePlumber can leave the node open under a
+* **Solid means the microphone was read to be muted**: both mute flags set, as `pw-dump` shows them, on every capture
+  node that can be heard. What `wpctl get-volume` shows is not enough: a start of PipeWire or WirePlumber can leave the node open under a
   `[MUTED]` sound card, where `wpctl set-mute` again changes nothing. The daemon then writes the node directly.
 * **Your choice is kept** across restarts of the daemon, of PipeWire, of WirePlumber and of the board, and enforced
   again each time: the daemon looks every two seconds while muted. **In between, the microphone is not guaranteed to be
@@ -72,9 +72,16 @@ through PipeWire then hears silence (one that opens the ALSA device itself is no
   an idle board, longer on a loaded one). It is a PipeWire setting, not a switch that cuts the microphone.
 * **Two quick flashes mean the microphone may be open** though you muted it: PipeWire is still starting or is not
   running, the node did not take the mute, or nothing has recorded from it since it started (such a node cannot be
-  read, so with the satellite stopped the flashes stay). A press starts no turn then either.
-* **A hold does the opposite of what the lamp shows**: from solid it unmutes; from anything else, the flashes too, it
-  mutes.
+  read, so with the satellite never started the flashes stay). While they last and nothing changes, the daemon looks
+  less often, every 8 seconds at most. A press starts no turn then either.
+* **A second microphone that nothing uses** (a webcam's, say) cannot be read until something records from it. While
+  nothing is linked to it, it is told the mute and does not keep the lamp from being solid, as long as another
+  microphone is read to be muted. It is read as soon as something links to it.
+* **A hold unmutes only if the lamp was already solid when you pressed the button** (for a second or more, and without a
+  break while you held it). Otherwise it mutes: holding it on the flashes never opens the microphone, even if the mute
+  takes while the button is down.
+* **The satellite is told** when a mute is seen to take, at a start of the board or of the satellite too: it plays its
+  two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone.
 
 ## Sound off
 
