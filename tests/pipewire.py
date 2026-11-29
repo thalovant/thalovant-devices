@@ -127,6 +127,9 @@ class PipeWire:
         ident = self.node(name)["id"]
         self.graph = [i for i in self.graph
                       if not (i["type"].endswith(":Link") and i["info"].get("output-node-id") == ident)]
+        item = self.node(name)
+        if item["info"].get("state") == "running":
+            item["info"]["state"] = "idle"             # nothing takes its sound any more
 
     # -- the tools ----------------------------------------------------------------------------
 

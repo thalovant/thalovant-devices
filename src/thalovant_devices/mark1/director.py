@@ -304,6 +304,7 @@ class Director:
         self._saw_speaking = False
         self.mic_muted = False                   # the daemon says; the face shows it
         self.mic_open = False                    # to be muted and not seen so: the face warns of it
+        self.shows_mute = False                  # whether the last tick left the face saying muted
         self._ringing = False
         self._spoken = ""                        # the reply the mouth is saying
         self._speak_since = 0.0
@@ -510,6 +511,7 @@ class Director:
     # ------------------------------------------------------------------------------------------
 
     def tick(self, snap: Snapshot, now: float) -> None:
+        self.shows_mute = False                  # until this tick has drawn it
         self._observe(snap, now)
         self._observe_failures(snap, now)
         news = self.schedule.tick(snap, now, self._local().timestamp())
@@ -540,6 +542,7 @@ class Director:
         self._apply_mouth_level(now)
         self._apply_settings()
         self._animate(snap, now)
+        self.shows_mute = self.mic_muted and not self._ringing         # a ringing alarm's amber eyes come first
 
     def _observe_failures(self, snap: Snapshot, now: float) -> None:
         """A request that failed shows while the apology is said, and as a frown after it."""

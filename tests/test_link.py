@@ -56,6 +56,32 @@ class LinkTests(unittest.TestCase):
             link.stop()
         warning.assert_not_called()
 
+    def test_drain_waits_for_the_queue_to_be_written_and_gives_up(self):
+        gate = threading.Event()
+
+        class Slow(FakePort):
+            def write(self, data):
+                gate.wait(5)
+                return super().write(data)
+
+        port = Slow()
+        link, events, sleeps = make(lambda: port)
+        self.assertFalse(link.drain(0.1))                           # no faceplate
+        link.start()
+        try:
+            self.assertTrue(wait_for(lambda: link.connected))
+            link.send("eyes.color=1")
+            self.assertTrue(wait_for(lambda: link.pending() == 0))
+            self.assertFalse(link.drain(0.1))                       # taken from the queue is not on the wire
+            link.send("mouth.reset")
+            self.assertFalse(link.drain(0.1))
+            gate.set()
+            self.assertTrue(link.drain(5))
+            self.assertEqual(port.written, ["eyes.color=1\n", "mouth.reset\n"])
+        finally:
+            gate.set()
+            link.stop()
+
     def test_lines_are_written_in_order_with_a_pause_after_each(self):
         port = FakePort()
         link, events, sleeps = make(lambda: port)

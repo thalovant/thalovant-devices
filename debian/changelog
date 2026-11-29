@@ -1,3 +1,20 @@
+thalovant-devices (0.13.3) unstable; urgency=medium
+
+  * Security: a button or knob held while a ringing alarm had the lamp or the
+    face could unmute the microphone.  A hold now unmutes only where "muted"
+    was on show, uncovered, from before the press until it was answered, and
+    goes by the time of the press itself.
+  * Security: an unmute that had not taken and was tried again could open the
+    microphone while the lamp or the face still said muted.  Nothing says
+    muted while an opening is tried, and the Mark 1 waits, a second at most,
+    for its face to be written before the microphone is opened.
+  * A node read open after a repair ends "muted" at once, not after the wait
+    for one more reading.
+  * The satellite gets the news of a mute in the order things happened.
+  * "mark1 status" never says both "muted" and "may be open".
+
+ -- Thalovant <hello@thalovant.com>  Sun, 29 Nov 2026 09:01:51 -0500
+
 thalovant-devices (0.13.2) unstable; urgency=medium
 
   * Security: a muted microphone could be open while the lamp or the face said

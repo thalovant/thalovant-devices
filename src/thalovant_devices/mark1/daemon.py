@@ -41,6 +41,9 @@ RESET_EVERY = 300.0
 TICK_SECONDS = 0.05
 #: How long the knob has been held when our firmware reports it (`MUTE_HOLD_TIME` in the firmware).
 KNOB_HOLD_SECONDS = 3.0
+#: How long an unmute waits for the face that stops saying muted to be on the wire. A faceplate that takes longer, or
+#: is not there, does not keep the microphone from being opened.
+DRAIN_SECONDS = 1.0
 #: While it speaks: the mouth is only as close to the sound as the loop is quick.
 SPEAKING_TICK_SECONDS = 0.02
 
@@ -152,6 +155,7 @@ class Mark1Service:
             return
         self.director.mic_muted = self.director.mic_open = False
         self.director.tick(*self._frame)
+        self.link.drain(DRAIN_SECONDS)
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
@@ -163,7 +167,7 @@ class Mark1Service:
             if kind == "silent":
                 self._silent(now)
             if kind == protocol.MUTE and self.cfg.buttons.enabled:
-                self.mute.toggle(KNOB_HOLD_SECONDS + max(0.0, time.monotonic() - event.at))
+                self.mute.toggle(event.at - KNOB_HOLD_SECONDS)
             self.director.handle(kind, event, now)
         while True:
             try:
@@ -177,9 +181,10 @@ class Mark1Service:
             except Exception as error:  # noqa: BLE001 - a tool's odd request must not cost the faceplate a tick
                 reply.put({"ok": False, "error": "%s: %s" % (type(error).__name__, error)})
         self.mute.keep()
-        self.director.mic_muted = self.mute.off
-        self.director.mic_open = self.mute.unsure
+        self.director.mic_muted, self.director.mic_open = self.mute.shown()
         self.director.tick(snap, now)
+        if not self.director.shows_mute:
+            self.mute.covered()
 
     def interval(self) -> float:
         return SPEAKING_TICK_SECONDS if self.director.speaking else TICK_SECONDS
@@ -219,7 +224,8 @@ class Mark1Service:
         name = command.get("cmd")
         d = self.director
         if name == "status":
-            return {"ok": True, **d.status(), "muted": self.mute.off, "mic_may_be_open": self.mute.unsure,
+            muted, may_be_open = self.mute.shown()
+            return {"ok": True, **d.status(), "muted": muted, "mic_may_be_open": may_be_open,
                     "writes": self.link.writes, "reconnects": self.link.reconnects,
                     "resends": self.link.resends, "fallbacks": self.link.fallbacks}
         if name == "text":

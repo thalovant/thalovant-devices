@@ -65,6 +65,8 @@ FLAPPING_SECONDS = 300.0
 PROBE_SECONDS = 0.7
 #: How long after an empty line the faceplate has dealt with it (and answered whatever rubbish it ended).
 CLEAR_SECONDS = 0.15
+#: How often `drain` looks whether the queue has been written out.
+DRAIN_POLL_SECONDS = 0.01
 
 Opener = Callable[[], Any]
 
@@ -86,6 +88,7 @@ class FaceplateLink:
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
         self._pending: List[Tuple[Optional[str], str, float]] = []   # (key, line, extra settle)
+        self._writing = False                        # a line taken from the queue is not on the faceplate yet
         self._stop = threading.Event()
         self._connected = threading.Event()
         self._parser = protocol.LineParser()
@@ -171,6 +174,19 @@ class FaceplateLink:
         with self._lock:
             return len(self._pending)
 
+    def drain(self, timeout: float) -> bool:
+        """Wait until every line queued so far has been written, and given its time. False when that took more than
+        `timeout` seconds, or there is no faceplate to write to."""
+        deadline = time.monotonic() + timeout
+        while self._connected.is_set() and self._writer.is_alive():
+            with self._lock:
+                if not (self._pending or self._writing):
+                    return True
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(DRAIN_POLL_SECONDS)
+        return False
+
     # -- the writer -------------------------------------------------------------------------------
 
     def _write_loop(self) -> None:
@@ -198,8 +214,10 @@ class FaceplateLink:
                 if not probe:
                     self._want_fast = False
                 item = None if probe or upgrade else self._pending.pop(0)
+                self._writing = item is not None
             port = self._port
             if port is None:
+                self._writing = False
                 continue
             try:
                 if probe:
@@ -214,6 +232,8 @@ class FaceplateLink:
             except Exception as error:  # noqa: BLE001 - serial.SerialException, OSError, a closed socket
                 log.warning("write failed (%s): %s", type(error).__name__, error)
                 self._drop_port(port)
+            finally:
+                self._writing = False
 
     def _put(self, port: Any, line: str) -> None:
         port.write((line + "\n").encode("ascii", errors="replace"))

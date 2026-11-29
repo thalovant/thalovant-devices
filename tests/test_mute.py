@@ -381,6 +381,62 @@ class HoldTests(Base):
         self.assertEqual((mute.muted, self.keep.exists(), self.pw.all_silent()), (True, True, True))
         self.assertEqual(self.pw.opening_writes(), [])
 
+    def muted_and_drawn(self, ringing=False):
+        """Muted for eight seconds, the lamp drawn after every look."""
+        self.pw.load("open")
+        service, mute = self.service()
+        mute.set(True)
+        self.pw.calls.clear()
+        self.drawn(service, mute, ringing=ringing, looks=4)
+        return service, mute
+
+    def drawn(self, service, mute, ringing=False, looks=1):
+        alarms = {"ringing": {"kind": "alarm", "id": "a", "label": "", "due": 1, "repeat": None, "state": "ringing"},
+                  "next": None, "paused": False}
+        extra = {"alarms": alarms} if ringing else {}
+        for _ in range(looks):
+            self.look(mute, 2.0)
+            service.tick(state.parse(doc("listening", **extra), alive=True), self.now[0])
+
+    def test_a_hold_under_a_ringing_alarm_never_opens(self):
+        service, mute = self.muted_and_drawn(ringing=True)
+        self.assertEqual((mute.off, service.mode), (True, indicator.ALARM))
+        service.button_down()
+        self.drawn(service, mute, ringing=True, looks=2)
+        service.button_held()
+        service.button_up()
+        self.assert_still_muted(mute)
+
+    def test_nor_one_begun_on_a_muted_lamp_that_an_alarm_then_covered(self):
+        service, mute = self.muted_and_drawn()
+        self.assertEqual(service.mode, indicator.MUTED)
+        service.button_down()
+        self.drawn(service, mute, ringing=True)
+        service.button_held()
+        service.button_up()
+        self.assert_still_muted(mute)
+
+    def test_once_the_alarm_is_over_and_the_lamp_says_muted_again_a_hold_opens(self):
+        service, mute = self.muted_and_drawn(ringing=True)
+        self.drawn(service, mute, looks=2)
+        self.assertEqual(service.mode, indicator.MUTED)
+        service.button_down()
+        self.now[0] += 3.0
+        service.button_held()
+        service.button_up()
+        self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
+
+    def test_a_decision_made_late_is_still_about_the_moment_of_the_press(self):
+        self.pw.load("open")
+        service, mute = self.service()
+        mute.set(True)
+        pressed = mute._silent_since + SEEN_SECONDS - 0.2          # muted had not been shown for long enough
+        self.pw.calls.clear()
+        self.now[0] += 4.0
+        mute._silent_at = self.now[0]                              # still read muted when the decision is made
+        self.assertTrue(mute.toggle(pressed))
+        self.assert_still_muted(mute)
+
     def test_a_hold_begun_on_the_warning_at_a_start_never_opens(self):
         # The satellite is not recording yet; it starts while the button is down, and the next look finds the mute.
         self.keep.write_text("muted\n")
@@ -561,14 +617,14 @@ class UnreadableTests(Base):
         self.pw.calls.clear()
         seen = []
         self.pw.watch = lambda command: seen.append(mute.off)
-        self.assertTrue(mute.set(True))                            # asked again: told again, and shown muted throughout
+        self.assertTrue(mute.toggle(mute._silent_since + SEEN_SECONDS - 0.01))   # mutes: told again, shown throughout
         self.assertEqual(set(seen), {True})
         self.assertEqual(len(self.pw.told()), 1)
 
     def test_and_a_hold_can_open_the_microphones_again(self):
         mute = self.second_microphone()
         self.seconds(mute, 6.0)
-        self.assertTrue(mute.toggle(3.0))
+        self.assertTrue(mute.toggle(self.now[0] - 3.0))
         self.assertEqual((mute.muted, mute.off), (False, False))
         self.assertTrue(self.pw.hears(RAW) and self.pw.hears(DUMMY))
 
@@ -807,12 +863,13 @@ class NeverClaimedOpenTests(Base):
                 began = chance.choice((0.0, 3.0, 8.0))
                 shown, wanted = since[0], mute.muted
                 now = self.now[0]
-                mute.toggle(began)
+                mute.toggle(now - began)
                 if wanted and not mute.muted:
                     opened_by_a_hold += 1
                     if shown is None or now - shown < began + SEEN_SECONDS:
                         broken.append(("opened by a hold", step, (shown, now, began)))
-                before = len(self.pw.calls)
+                if not mute.muted:
+                    before = len(self.pw.calls)        # a hold that asked to open may write; one that mutes may not
             self.again(mute, chance.choice((0.3, REASSERT_SECONDS + 0.1, IDLE_SECONDS + 0.1)))
             if mute.muted:
                 opened = [c for c in self.pw.opening_writes() if c in [x for x, _, _ in self.pw.calls[before:]]]
@@ -843,8 +900,14 @@ class FakeMute:
     def __init__(self):
         self.muted = self.off = self.unsure = False
 
-    def toggle(self, began=0.0):
+    def toggle(self, pressed=None):
         self.muted = self.off = not self.muted
+
+    def shown(self):
+        return self.off, self.unsure
+
+    def covered(self):
+        pass
 
     def keep(self):
         pass
@@ -1075,6 +1138,8 @@ class KnobTests(Base):
         service = Mark1Service(cfg.mark1, Path("/nowhere/s"), Path("/nowhere/c"), socket_path=None,
                                level_path=self.keep.with_name("level"), mute=self.mute)
         self.addCleanup(service.actions.close)
+        service.link._connected.set()                              # a faceplate that is there and drawn on
+        service.director._ready_at = 0.0
         return service
 
     def tick(self, service):
@@ -1086,7 +1151,7 @@ class KnobTests(Base):
 
     def knob(self, service, ago=0.0):
         """The firmware's report of a held knob, heard `ago` seconds before the daemon gets to it."""
-        service.events.put((protocol.MUTE, protocol.Event(protocol.MUTE, at=time.monotonic() - ago)))
+        service.events.put((protocol.MUTE, protocol.Event(protocol.MUTE, at=self.now[0] - ago)))
         self.tick(service)
 
     def test_a_warning_that_turned_solid_while_the_knob_was_down_stays_muted(self):
@@ -1133,6 +1198,52 @@ class KnobTests(Base):
         first_write = next(i for i, (what, _) in enumerate(order) if what in ("wpctl", "pw-cli"))
         self.assertIn(("face", False), order[:first_write])
 
+    def rung(self, service, ringing, looks=4):
+        alarms = {"ringing": {"kind": "alarm", "id": "a", "label": "", "due": 1, "repeat": None, "state": "ringing"},
+                  "next": None, "paused": False}
+        extra = {"alarms": alarms} if ringing else {}
+        for _ in range(looks):
+            self.look(2.0)
+            service.tick(state.parse(doc("listening", **extra), alive=True), self.now[0])
+
+    def test_neither_the_knob_nor_a_toggle_opens_under_a_ringing_alarm(self):
+        self.pw.load("open")
+        service = self.daemon()
+        self.mute.set(True)
+        self.rung(service, True)
+        self.assertEqual((self.mute.off, service.director.shows_mute), (True, False))
+        self.pw.calls.clear()
+        self.knob(service)
+        self.assertTrue(service._command({"cmd": "mute", "value": "toggle"}, self.now[0])["ok"])
+        self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
+        self.rung(service, False)
+        self.assertTrue(service.director.shows_mute)
+        self.now[0] += 3.0
+        self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.hears(RAW)), (False, True))
+
+    def test_a_face_that_is_not_drawn_on_does_not_say_muted(self):
+        self.pw.load("open")
+        service = self.daemon()
+        service.director._ready_at = None                          # a faceplate not ready yet
+        self.mute.set(True)
+        for _ in range(4):
+            self.look(2.0)
+            self.tick(service)
+        self.pw.calls.clear()
+        self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
+
+    def test_the_microphone_is_opened_only_once_the_face_is_on_the_wire(self):
+        service = self.daemon()
+        self.mute.set(True)
+        self.tick(service)
+        order = []
+        service.link.drain = lambda timeout: order.append("drained") or True
+        self.pw.watch = lambda command: order.append(command[0])
+        self.assertTrue(service._command({"cmd": "mute", "value": "off"}, self.now[0])["ok"])
+        self.assertLess(order.index("drained"), order.index("wpctl"))
+
     def test_mark1_mute_off_changes_the_face_first_too(self):
         service = self.daemon()
         self.mute.set(True)
@@ -1151,6 +1262,80 @@ class KnobTests(Base):
         with self.assertLogs("thalovant.devices.mute", level="ERROR"):
             self.assertTrue(mute.set(False))
         self.assertTrue(self.pw.hears(RAW))
+
+
+class OrderTests(Base):
+    """What is said, and when, while another thread may be at work."""
+
+    def test_news_goes_out_before_anything_else_can_be_chosen(self):
+        mute = self.make()
+        held = []
+        mute.tell = lambda muted, heard: held.append(mute._lock.locked())
+        mute.set(True)
+        mute._told = None                                          # a satellite that has started since
+        self.again(mute)
+        mute.set(False)
+        self.assertEqual(held, [True, True, True])
+
+    def test_an_unanswered_news_is_not_resent_in_the_middle_of_a_choice(self):
+        self.deaf_satellite = True
+        mute = self.make()
+        mute.set(True)
+        self.now[0] += TELL_AGAIN_SECONDS + 0.1
+        mute._silent_at = self.now[0]                              # and still read muted
+        with mute._lock:
+            mute._send_again()
+        self.assertEqual(self.told, [True])
+        mute._send_again()
+        self.assertEqual(self.told, [True, True])
+
+    def test_a_node_read_open_after_a_repair_ends_the_claim_before_the_wait(self):
+        self.pw.load("open")
+        mute = self.make()
+        mute.set(True)
+        self.pw.route(self.pw.node(RAW))["mute"] = False           # both flags set, the card not: to be told again
+        said, reads = [], []
+        mute._sleep = lambda seconds: said.append(mute.off)
+
+        def opened_late(command):
+            if command[0] == "pw-dump":
+                reads.append(command)
+                if len(reads) == 2:                                # shows from the reading after the repair on
+                    self.pw.tell_node(RAW, mute=False, soft=False)
+
+        self.pw.watch = opened_late
+        mute._next = 0.0
+        self.again(mute)
+        self.assertEqual(said, [False])
+
+    def test_no_retry_of_an_unmute_opens_under_a_claim_of_muted(self):
+        self.pw.load("open")
+        mute = self.make()
+        mute.set(True)
+        self.pw.wpctl_fails = self.pw.deaf = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertFalse(mute.set(False))
+        self.assertTrue(mute.off)                                  # still muted, and read so
+        self.pw.wpctl_fails = self.pw.deaf = False
+        redrawn, seen = [], []
+        mute.opening = lambda: redrawn.append(mute.off)
+        self.pw.watch = lambda command: seen.append(mute.off)
+        mute._next = 0.0
+        self.again(mute)
+        self.assertEqual((redrawn, set(seen)), ([False], {False}))
+        self.assertTrue(self.pw.hears(RAW))
+
+    def test_muted_and_may_be_open_are_never_both_said(self):
+        mute = self.make()
+        mute.muted = True
+        mute._silent_at = self.now[0]
+        self.assertEqual(mute.shown(), (True, False))
+        self.now[0] += STALE_SECONDS
+        self.assertEqual(mute.shown(), (False, True))
+        # The claim runs out between two looks at the clock: one look is all that is taken.
+        ticks = iter([mute._silent_at, mute._silent_at + STALE_SECONDS])
+        mute._clock = lambda: next(ticks)
+        self.assertEqual(mute.shown(), (True, False))
 
 
 @needs_firmware

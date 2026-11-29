@@ -280,8 +280,8 @@ class IndicatorService:
         self._held = True
         if self.mute is not None:
             self._flash_until = 0.0
-            self.mute.toggle(self._mono() - self._down_at if self._down_at is not None
-                             else float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
+            self.mute.toggle(self._down_at if self._down_at is not None
+                             else self._mono() - float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
 
     def button_up(self) -> None:
         if not self._held:
@@ -304,15 +304,17 @@ class IndicatorService:
     def tick(self, snap: Snapshot, now: float) -> None:
         if self.mute is not None:
             self.mute.keep()
+        muted, mic_open = self.mute.shown() if self.mute is not None else (False, False)
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
-                                  muted=self.mute is not None and self.mute.off,
-                                  mic_open=self.mute is not None and self.mute.unsure)
+                                  muted=muted, mic_open=mic_open)
         if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until
                 and snap.state in ("listening", "starting", "down")):
             mode = indicator.LISTEN
         elif mode != indicator.OFF:
             self._flash_until = 0.0
         mode = self._signals(snap, mode, now)
+        if self.mute is not None and mode != indicator.MUTED:
+            self.mute.covered()
         if mode != self.mode:
             self._blend, self._blend_seconds = None, 0.0
             coloured = hasattr(self.lamp, "colour_of")

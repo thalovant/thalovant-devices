@@ -231,6 +231,8 @@ class MicMute:
         #: without a break.
         self._silent_at: Optional[float] = None
         self._silent_since: Optional[float] = None
+        #: When the lamp or the face was last showing something else than "muted" (`covered`).
+        self._covered_at: Optional[float] = None
         #: Nodes that were told and did not change while not running: identity -> (what they read, when told).
         self._unread: Dict[Tuple[Any, ...], Tuple[Tuple[Optional[bool], ...], float]] = {}
         #: Seconds from one look to the next, and whether the last push had nothing it could usefully write.
@@ -260,17 +262,29 @@ class MicMute:
     @property
     def unsure(self) -> bool:
         """A mute is wanted and not seen: the microphone may be open, and that is what to show."""
-        return self.muted and not self._fresh and not self.off
+        return self.shown()[1]
+
+    def shown(self) -> Tuple[bool, bool]:
+        """(`off`, `unsure`) from one look: never both, whatever another thread finds in between."""
+        off = self.off
+        return off, self.muted and not self._fresh and not off
+
+    def covered(self) -> None:
+        """The lamp or the face is showing something else just now (a ringing alarm, say): call it every time it does.
+        A "muted" that nobody could see is not one a hold may answer by opening the microphone."""
+        self._covered_at = self._clock()
 
     # -- what is asked ------------------------------------------------------------------------
 
-    def toggle(self, began: float = 0.0) -> bool:
-        """What a held button or knob does, `began` seconds after the person began it (the button went down). It opens
-        the microphone only where muted has been shown, without a break, from `SEEN_SECONDS` before that: what they saw
-        when they pressed. Anything else, a warning that turned into "muted" while the button was down too, is muted.
-        Returns as `set`."""
+    def toggle(self, pressed: Optional[float] = None) -> bool:
+        """What a held button or knob does; `pressed` is when the person began it (the button went down), on the same
+        clock as this object's, and now if not said. It opens the microphone only where muted has been shown, without a
+        break, from `SEEN_SECONDS` before that: what they saw when they pressed. Anything else, a warning that turned
+        into "muted" while the button was down and an alarm that covered it too, is muted. Returns as `set`."""
         shown, since = self.off, self._silent_since     # in this order: a stretch that ends between the two is newer
-        seen = shown and since is not None and self._clock() - since >= max(0.0, began) + SEEN_SECONDS
+        covered = self._covered_at
+        latest = (self._clock() if pressed is None else pressed) - SEEN_SECONDS
+        seen = shown and since is not None and since <= latest and (covered is None or covered <= latest)
         return self.set(not seen)
 
     def set(self, muted: bool) -> bool:
@@ -295,17 +309,15 @@ class MicMute:
                 self._interval = REASSERT_SECONDS
                 self._next = self._clock() + REASSERT_SECONDS
                 self._unheard = None                    # older news than this choice
-                news = (muted, self._instance()) if ok else None
-                if news is not None:
-                    self._told = news
+                if ok:
+                    news = self._told = (muted, self._instance())
+                    log.info("the microphone is %s", "muted" if muted else "on again")
+                    self._send(news, TELL_TRIES)        # under the lock: news goes out in the order things happened
             finally:
                 self._fresh = False
-        if news is not None:
-            log.info("the microphone is %s", "muted" if muted else "on again")
-            self._send(news, TELL_TRIES)
-        elif muted:
+        if not ok and muted:
             log.error("could not mute the microphone: it may be open")
-        else:
+        elif not ok:
             log.error("could not unmute the microphone: PipeWire did not take it")
         return ok
 
@@ -319,6 +331,10 @@ class MicMute:
         if self._worker is not None and self._worker.is_alive():
             return
         self._next = self._clock() + REASSERT_SECONDS
+        if self._unmuting:
+            # Another try at opening: nothing says muted while it is made. Redrawn here, on the caller's thread.
+            self._claim(False)
+            self._show_opening()
         self._worker = threading.Thread(target=self._again, name="thalovant-devices-mute", daemon=True)
         self._worker.start()
 
@@ -346,8 +362,8 @@ class MicMute:
                 instance = self._instance()
                 if instance is not None and self._told != (True, instance):
                     news = self._told = (True, instance)
-        if news is not None:
-            self._send(news, TELL_TRIES)
+            if news is not None:
+                self._send(news, TELL_TRIES)
 
     def _instance(self) -> Any:
         return True if self.satellite is None else self.satellite()
@@ -366,14 +382,19 @@ class MicMute:
         self.tell(news[0], heard)
 
     def _send_again(self) -> None:
-        owed = self._unheard
-        if owed is None or self._clock() < owed[2]:
-            return
-        news, tries, _ = owed
-        if news[0] != self.muted or news[1] != self._instance():
-            self._unheard = None                        # another choice, or another run of the satellite
-        elif not news[0] or self.off:                   # "muted" is only sent while it is seen to be so
-            self._send(news, tries)
+        if self._unheard is None or not self._lock.acquire(blocking=False):
+            return                          # nothing owed, or a choice is being carried out: it has news of its own
+        try:
+            owed = self._unheard
+            if owed is None or self._clock() < owed[2]:
+                return
+            news, tries, _ = owed
+            if news[0] != self.muted or news[1] != self._instance():
+                self._unheard = None                    # another choice, or another run of the satellite
+            elif not news[0] or self.off:               # "muted" is only sent while it is seen to be so
+                self._send(news, tries)
+        finally:
+            self._lock.release()
 
     def _show_opening(self) -> None:
         if self.opening is None:
@@ -457,6 +478,8 @@ class MicMute:
         """Make the microphones muted, or not, and say whether a reading shows them so. What `off` says follows the
         readings; while unmuting only the last one counts."""
         self._idle = False
+        if not muted:
+            self._claim(False)                  # nothing says muted while the microphone is being opened
         deadline = self._clock() + PUSH_SECONDS
         uid = self.owner()
         if uid is None:
@@ -495,6 +518,8 @@ class MicMute:
                 self._tool(uid, ["pw-cli", "set-param", str(mic.id), "Props", mic.params(muted)], deadline)
         after = self._read(uid, deadline)       # `pw-cli` can succeed having changed nothing: only a reading tells
         if after and not all(self._as_asked(mic, muted) for mic in after if mic.identity in written):
+            if muted:
+                self._claim(self._silent(after))    # a node read open ends what was said now, not after the wait
             self._sleep(SETTLE_SECONDS)
             after = self._read(uid, deadline)
         if muted:
