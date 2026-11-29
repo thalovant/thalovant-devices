@@ -622,6 +622,10 @@ class Director:
             return "starting"            # the satellite takes a minute to come up; that is not an outage
         return snap.state
 
+    def rings(self, snap: Snapshot) -> bool:
+        """Whether a tick with this would put a ringing alarm on the face."""
+        return self._alarm_active(snap)
+
     def _alarm_active(self, snap: Snapshot) -> bool:
         return snap.alarm_ringing is not None and not snap.alarm_paused
 

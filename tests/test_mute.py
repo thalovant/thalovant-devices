@@ -902,6 +902,9 @@ class SatelliteTests(Base):
             def drawn(inner, muted):
                 built["drawn"] = muted
 
+            def alarm(inner):
+                pass
+
         with mock.patch.object(aiy, "MicMute", Real), mock.patch.object(aiy.PwmLamp, "on_pin", return_value=Lamp()), \
                 mock.patch.dict(sys.modules, {"gpiozero": mock.MagicMock()}):
             aiy_service = aiy.build(cfg.aiy, Path("/nowhere/s"), lambda: path)
@@ -996,6 +999,9 @@ class FakeMute:
         return self.off, self.unsure
 
     def drawn(self, muted):
+        pass
+
+    def alarm(self):
         pass
 
     def keep(self):
@@ -1550,6 +1556,129 @@ class OrderTests(Base):
         ticks = iter([mute._silent_at, mute._silent_at + STALE_SECONDS])
         mute._clock = lambda: next(ticks)
         self.assertEqual(mute.shown(), (True, False))
+
+
+class AlarmDuringAHoldTests(Base):
+    """An alarm that begins after a hold is judged and before the microphone is open."""
+
+    service, look, drawn = HoldTests.service, HoldTests.look, HoldTests.drawn
+    muted_and_drawn, assert_still_muted = HoldTests.muted_and_drawn, HoldTests.assert_still_muted
+
+    def ringing(self, service):
+        alarms = {"ringing": {"kind": "alarm", "id": "a", "label": "", "due": 1, "repeat": None, "state": "ringing"},
+                  "next": None, "paused": False}
+        service.tick(state.parse(doc("listening", alarms=alarms), alive=True), self.now[0])
+
+    def held_with_an_alarm_at(self, wanted, nth=1):
+        """A hold on a muted lamp, the alarm drawn just after the `nth` run of the tool `wanted` begins to matter."""
+        service, mute = self.muted_and_drawn()
+        seen = []
+
+        def watch(command):
+            if command[0] == wanted:
+                seen.append(command)
+                if len(seen) == nth:
+                    self.ringing(service)
+                    self.assertEqual(service.mode, indicator.ALARM)
+
+        self.pw.watch = watch
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        return service, mute, pressed
+
+    def test_before_the_first_command_that_would_open_it(self):
+        service, mute, pressed = self.held_with_an_alarm_at("pw-dump")
+        with self.assertLogs("thalovant.devices.mute", level="WARNING") as logged:
+            self.assertTrue(mute.toggle(pressed))
+        self.assertIn("it stays muted", logged.output[0])
+        self.assert_still_muted(mute)
+        self.assertEqual(mute.shown(), (True, False))
+        self.assertEqual(self.told[-1], True)
+
+    def test_without_an_alarm_the_same_hold_opens(self):
+        service, mute = self.muted_and_drawn()
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        self.assertTrue(mute.toggle(pressed))
+        self.assertEqual((mute.muted, self.pw.hears(RAW), mute._guard), (False, True, None))
+
+    def test_a_command_to_unmute_is_not_a_hold_and_goes_ahead(self):
+        service, mute, _ = self.held_with_an_alarm_at("pw-dump")
+        self.assertTrue(mute.set(False))
+        self.assertTrue(self.pw.hears(RAW))
+
+    def test_between_the_two_commands_that_open_it(self):
+        service, mute, pressed = self.held_with_an_alarm_at("pw-dump", nth=2)
+        self.pw.tell_node(RAW, mute=True, soft=True)
+        card = self.pw.route(self.pw.node(RAW))
+        real = self.pw._run
+
+        def card_only(command):                                    # `set-mute 0` changes the card, not the node
+            if command[:2] == ["wpctl", "set-mute"] and command[3] == "0":
+                card["mute"] = False
+                return 0, ""
+            return real(command)
+
+        self.pw._run = card_only
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.assertTrue(mute.toggle(pressed))
+        self.assertFalse(any(c[0] == "pw-cli" and not json.loads(c[4]).get("mute") for c in self.pw.writes()))
+        self.assertEqual((mute.muted, self.pw.all_silent(), card["mute"]), (True, True, True))
+
+    def test_once_it_is_open_an_alarm_changes_nothing(self):
+        service, mute, pressed = self.held_with_an_alarm_at("pw-dump", nth=3)
+        mute.toggle(pressed)
+        self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
+
+    def test_a_hold_tried_again_is_taken_back_by_an_alarm_in_between(self):
+        service, mute = self.muted_and_drawn()
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        self.pw.wpctl_fails = self.pw.deaf = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertFalse(mute.toggle(pressed))
+        self.ringing(service)
+        self.pw.wpctl_fails = self.pw.deaf = False
+        self.pw.calls.clear()
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute)
+        self.assert_still_muted(mute)
+
+    def test_an_alarm_waits_for_the_command_that_is_opening_but_not_for_ever(self):
+        mute = self.make()
+        done = threading.Event()
+        mute._open_lock.acquire()                                  # a command is under way
+        waiting = threading.Thread(target=lambda: (mute.alarm(), done.set()))
+        waiting.start()
+        self.assertFalse(done.wait(0.1))
+        mute._open_lock.release()
+        self.assertTrue(done.wait(5))
+        mute._open_lock.acquire()                                  # and one that hangs
+        with mock.patch("thalovant_devices.mute.ALARM_WAIT_SECONDS", 0.05):
+            began = time.monotonic()
+            mute.alarm()
+        self.assertLess(time.monotonic() - began, 1.0)
+        self.assertEqual(mute._alarms, 2)
+        mute._open_lock.release()
+
+    def test_the_face_says_so_before_it_draws_one(self):
+        cfg, _ = config.validate({"mark1": {}})
+        mute = self.make()
+        service = Mark1Service(cfg.mark1, Path("/nowhere/s"), Path("/nowhere/c"), socket_path=None,
+                               level_path=self.keep.with_name("level"), mute=mute)
+        self.addCleanup(service.actions.close)
+        order = []
+        mute.alarm = lambda: order.append("said")
+        draw = service.director.tick
+        service.director.tick = lambda snap, now: (order.append("drawn"), draw(snap, now))
+        alarms = {"ringing": {"kind": "alarm", "id": "a", "label": "", "due": 1, "repeat": None, "state": "ringing"},
+                  "next": None, "paused": False}
+        service.tick(state.parse(doc("listening", alarms=alarms), alive=True), self.now[0])
+        service.tick(state.parse(doc("listening"), alive=True), self.now[0] + 1)
+        self.assertEqual(order, ["said", "drawn", "drawn"])
 
 
 @needs_firmware

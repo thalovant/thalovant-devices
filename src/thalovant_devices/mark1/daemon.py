@@ -199,6 +199,8 @@ class Mark1Service:
                 reply.put({"ok": False, "error": "%s: %s" % (type(error).__name__, error)})
         self.mute.keep()
         self.director.mic_muted, self.director.mic_open = self.mute.shown()
+        if self.director.rings(snap):
+            self.mute.alarm()                       # before it is drawn: it stops a hold from opening
         self.director.tick(snap, now)
         self.mute.drawn(self.director.shows_mute)
 

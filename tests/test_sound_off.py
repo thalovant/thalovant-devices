@@ -170,6 +170,9 @@ class Mute:
     def drawn(self, muted):
         pass
 
+    def alarm(self):
+        pass
+
     def keep(self):
         pass
 

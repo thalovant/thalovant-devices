@@ -80,7 +80,8 @@ through PipeWire then hears silence (one that opens the ALSA device itself is no
   is solid).
 * **A hold unmutes only if the lamp was already solid when you pressed the button** (for a second or more, and without a
   break while you held it). Otherwise it mutes: holding it on the flashes never opens the microphone, even if the mute
-  takes while the button is down. The same goes while a ringing alarm has the lamp: nobody can see it is muted then.
+  takes while the button is down. The same goes while a ringing alarm has the lamp, and for an alarm that begins after the hold and before the microphone
+  is open: nobody can see it is muted then.
   The two microphone lights are never dark, whatever `brightness` says: at least a faint glow.
 * **The satellite is told** when a mute is seen to take, at a start of the board or of the satellite too: it plays its
   two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone. Where

@@ -327,6 +327,8 @@ class IndicatorService:
         mode = self._signals(snap, mode, now)
         if self.mute is not None and mode != indicator.MUTED:
             self.mute.drawn(False)                    # said before something else is drawn
+        if self.mute is not None and mode == indicator.ALARM:
+            self.mute.alarm()                         # and an alarm before it is: it stops a hold from opening
         if mode != self.mode:
             self._blend, self._blend_seconds = None, 0.0
             coloured = hasattr(self.lamp, "colour_of")
