@@ -131,6 +131,7 @@ sudo thalovant-devices check
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 | muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
+| **microphone may be open** (a mute that is not seen to hold) | red and amber in turn | `MIC ON?` |
 | **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
 
 Besides the states:
@@ -233,9 +234,33 @@ It is the satellite's volume: muting a PipeWire sink by hand, without `audio.mas
 
 ## Muting the microphone
 
-`sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's PipeWire capture nodes (kept across restarts, with
-the satellite's two-note sound). While muted the eyes are solid red (still blinking) and the mouth shows zipped lips; a
-knob press then only stops what rings or talks.
+`sudo thalovant-devices mark1 mute on|off|toggle` mutes the board's PipeWire capture nodes, with the satellite's
+two-note sound. While muted the eyes are solid red (still blinking) and the mouth shows zipped lips; a knob press then
+only stops what rings or talks.
+
+[What the face says, and what holds across restarts](#what-the-face-says-and-what-holds-across-restarts) matters more
+than the command:
+
+### What the face says, and what holds across restarts
+
+* **The face says muted only while the microphone is read to be muted**: `pw-dump` shows both mute flags of every
+  capture node set (`mute` and `softMute`). What `wpctl get-volume` shows is not enough: it is what the sound card
+  holds, and a start of PipeWire or WirePlumber can leave the node itself open under it (`[MUTED]` shown, everything
+  heard, and a second `wpctl set-mute` changes nothing). The daemon then writes the node directly.
+* **Your choice is kept** (in `/var/lib/thalovant-devices`) across restarts of the daemon, of PipeWire, of WirePlumber
+  and of the board, and enforced again each time: the daemon looks every two seconds while muted. **The microphone is
+  not guaranteed to be closed in between.** After a restart a new node can be open until the next look, and the face
+  can go on saying muted for that long, about two seconds on an idle board (longer on a loaded one). The mute is a
+  PipeWire setting, not a switch that cuts the microphone.
+* **Where the mute cannot be seen to hold, the face warns instead**: eyes red and amber in turn, `MIC ON?` on the mouth
+  (a ringing alarm and a timer's last minute still come first), until it holds. That is so while PipeWire is still
+  starting, while it is not running, and while nothing has recorded from the microphone since it started (such a node
+  cannot be read: with the satellite stopped, the warning stays). A knob press starts no turn then either.
+* **Holding the knob does the opposite of what the face shows**: from solid red it opens the microphone, from anything
+  else, the warning too, it mutes. `mark1 mute off` takes the mute back whatever the face shows, and `mark1 status` says
+  `muted` and `mic_may_be_open`.
+* Only the capture nodes of sound cards and Bluetooth microphones are muted: every program that records through PipeWire
+  then hears silence. A program that opens the ALSA device itself, past PipeWire, is not stopped.
 
 **Holding the knob cannot do this with the stock firmware** (1.4.2 and older): it opens the faceplate's own menu
 after two seconds and sends nothing. Ours does it: see below.

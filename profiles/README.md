@@ -54,6 +54,9 @@ It can be run again at any time: it changes what differs and restarts only what 
 * **`config.txt`** lines in the way are commented out, not deleted; new ones go in one marked block.
 * **The speaker's level** is not touched before the satellite is paired, nor where it is the satellite's volume
   (`audio.master_volume`).
+* **PipeWire's volumes** are saved on the sound card. Right after a start `wpctl set-volume` can change the node alone,
+  which nothing saves, so `apply` waits for the card, sets the level and reads it back from it; where it does not get
+  there, it says so. (A level the card holds and the node never got is not something `apply` can see.)
 
 ## What a profile holds, and what it does not
 

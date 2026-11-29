@@ -162,6 +162,7 @@ class Actions:
 
 class Mute:
     muted = off = True
+    unsure = False
 
     def keep(self):
         pass

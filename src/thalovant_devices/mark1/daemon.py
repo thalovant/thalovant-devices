@@ -163,6 +163,7 @@ class Mark1Service:
                 reply.put({"ok": False, "error": "%s: %s" % (type(error).__name__, error)})
         self.mute.keep()
         self.director.mic_muted = self.mute.off
+        self.director.mic_open = self.mute.unsure
         self.director.tick(snap, now)
 
     def interval(self) -> float:
@@ -203,7 +204,8 @@ class Mark1Service:
         name = command.get("cmd")
         d = self.director
         if name == "status":
-            return {"ok": True, **d.status(), "muted": self.mute.off, "writes": self.link.writes, "reconnects": self.link.reconnects,
+            return {"ok": True, **d.status(), "muted": self.mute.off, "mic_may_be_open": self.mute.unsure,
+                    "writes": self.link.writes, "reconnects": self.link.reconnects,
                     "resends": self.link.resends, "fallbacks": self.link.fallbacks}
         if name == "text":
             ok = d.offer_text(str(command.get("text", "")), source="tool", now=now, repeat=1)
@@ -222,8 +224,11 @@ class Mark1Service:
             wanted = command.get("value", "toggle")
             if wanted not in ("on", "off", "toggle"):
                 return {"ok": False, "error": "mute is on, off or toggle"}
-            done = self.mute.set(not self.mute.muted if wanted == "toggle" else wanted == "on")
-            return {"ok": done, "muted": self.mute.muted} if done else {"ok": False, "error": "PipeWire did not take it"}
+            done = self.mute.toggle() if wanted == "toggle" else self.mute.set(wanted == "on")
+            if done:
+                return {"ok": True, "muted": self.mute.muted}
+            return {"ok": False, "error": "PipeWire did not take it" + (
+                ": the microphone may be open" if self.mute.muted else "")}
         if name == "raw":
             line = command.get("line")
             if not isinstance(line, str) or not line or "\n" in line or "\r" in line or len(line) > protocol.MAX_LINE:

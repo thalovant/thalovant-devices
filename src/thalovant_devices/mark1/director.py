@@ -22,12 +22,14 @@ What each part of the faceplate says:
             pulsing amber          an alarm or a timer is ringing
             bars (0 to 11)         the volume, for a moment, when it changes
             spinning               the satellite is starting
+            red, amber in turn     the microphone was to be muted and may be open
     mouth   nothing / the time     idle (as configured)
             a wavy line            listening
             a dot going to and fro thinking
             lips                   speaking, following the voice's own timeline when there is one
             a speaker, crossed out the sound is off: instead of the idle mouth, and instead of the lips; beside the
                                    offline mark when the hub is out of reach
+            MIC ON?                the microphone was to be muted and may be open
             scrolling text         a notification, a card's title, a short reply, an alarm's label
             the temperature        a weather card, with its icon
 
@@ -301,6 +303,7 @@ class Director:
         self._pending_reply: Optional[Tuple[float, str, float]] = None      # (written at, text, first seen)
         self._saw_speaking = False
         self.mic_muted = False                   # the daemon says; the face shows it
+        self.mic_open = False                    # to be muted and not seen so: the face warns of it
         self._ringing = False
         self._spoken = ""                        # the reply the mouth is saying
         self._speak_since = 0.0
@@ -368,8 +371,8 @@ class Director:
             self._ready_at = None
         elif kind == protocol.BUTTON:
             if self.cfg.buttons.enabled:
-                # Muted, a turn would hear nothing: a press only silences what rings or talks.
-                if self.mic_muted and not self._ringing:
+                # Muted, or meant to be: a press starts no turn, it only silences what rings or talks.
+                if (self.mic_muted or self.mic_open) and not self._ringing:
                     self.actions.stop()
                 else:
                     self.actions.press()
@@ -764,6 +767,11 @@ class Director:
             if now < self._vol_until and self._vol_percent is not None:
                 return EyesPlan(MUTED_RED, base, "volume", self._volume_bars())
             return EyesPlan(MUTED_RED, base, "open")
+        if self.mic_open:
+            # Never the muted microphone's steady red: red and amber in turn (the knob still gets its bar).
+            if now < self._vol_until and self._vol_percent is not None:
+                return EyesPlan(AMBER, base, "volume", self._volume_bars())
+            return EyesPlan(RED, base, "notify", gap=AMBER)
         mode = "open"
         if state == "starting":
             colour, mode = colour, "spin"
@@ -851,6 +859,9 @@ class Director:
             if self._text is not None:
                 return ("text", self._text.serial)
             return short or ("icon", "muted_soundoff" if snap.sound_off else "muted")
+        if self.mic_open and (state != "speaking" or snap.sound_off):
+            # Nothing waiting to be read comes before this; a timer in its last minute does.
+            return final if final is not None else ("icon", "micopen")
         if state == "hearing":
             return ("listen",)
         if state == "thinking":
@@ -1221,7 +1232,8 @@ class Director:
     def _animate(self, snap: Snapshot, now: float) -> None:
         self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
                                            and snap.alive and snap.state == "listening" and not snap.busy
-                                           and snap.hub_connected is not False and not self.mic_muted))
+                                           and snap.hub_connected is not False
+                                           and not (self.mic_muted or self.mic_open)))
         if self._mouth and self._mouth[0] in STILL_FACES and now - self._mouth_drawn_at >= REASSERT_SECONDS:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)

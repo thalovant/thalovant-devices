@@ -6,7 +6,8 @@
 
 Replaces `ovos-phal-plugin-aiy-v2`. The LED lights from the wake word until the turn ends (steady while it
 hears you, then pulsing while it thinks and breathing while it speaks; see `indicator`); the button asks the satellite to listen, as the plugin's `button_event` did.
-Held for `mute_hold_seconds` (3) it mutes the microphone, held again it unmutes it (`mute.py`).
+Held for `mute_hold_seconds` (3) it mutes the microphone, held again it unmutes it (`mute.py`). The lamp is solid only
+while the microphone is read to be muted; a mute that does not hold flashes, and a hold then mutes again.
 A Voice HAT (the first kit) has no RGB driver: the button's lamp is then a plain LED on GPIO 25.
 """
 

@@ -12,6 +12,9 @@ On 2026-11-23 to 27, on Debian 13: a Mark 1 (Pi 3 B), an AIY Voice Kit v1 (Pi 4,
 
 Not tried yet:
 
+* On a board, the mute as it is from 0.13.2: reading the microphone back, writing the node directly, and the
+  "may be open" lamp and face. It was run against PipeWire 1.4.2 and WirePlumber 0.5.8 in a virtual machine with
+  virtual sound cards. How long a look takes on a Pi Zero 2 W has not been measured.
 * How the faces and lamp patterns added since 0.9.0 look: nobody has confirmed them by eye.
 * The failed-request signal (only a spoken request counts), a snoozed alarm and a ringing alarm with a name.
 * `mark1.reset_gpio`, the register driver of Google's own image (`aiy.sysfs`), an LED of your own on `led.gpio`, and

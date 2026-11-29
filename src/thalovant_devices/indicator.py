@@ -17,8 +17,11 @@ done on the Thalovant satellite's state file instead, and shared by both devices
     volume   the volume has just changed: as bright as it is loud
     timer    a timer runs: a short dim blink every five seconds, every second at the end (a waiting
              notification keeps the lamp until those last seconds)
-    muted    the microphone is off (the main button was held): a solid light, red on an RGB lamp,
-             through everything but a ringing alarm
+    muted    the microphone is off (the main button was held, and the microphone was read to be off):
+             a solid light, red on an RGB lamp, through everything but a ringing alarm
+    micopen  a mute was asked for and is not seen to hold, so the microphone may be open: two quick
+             flashes a second (one with Google's Bonnet driver), orange on an RGB lamp, through
+             everything but a ringing alarm
     soundoff nothing will be heard (the volume is muted, or at zero): a steady dim light, purple on
              an RGB lamp, for as long as that lasts. It is what a lamp shows instead of being dark,
              and while an answer is "spoken" to nobody. `offline`, `notify`, `timer` and `error`
@@ -27,7 +30,8 @@ done on the Thalovant satellite's state file instead, and shared by both devices
 `listen`, `think` and `speak` are one turn: the lamp is on from the wake word to its end (with
 `wakeword_only`, only while the satellite is *listening*). With `pulse: false` all three are
 steady and nothing fades. `alarm`, `offline` and `notify` are `extras`; with `extras: false` the
-lamp does only what the OVOS plugins did, and says when the microphone or the sound is off.
+lamp does only what the OVOS plugins did, and says when the microphone or the sound is off (or
+when the microphone may be open though it was to be off).
 
 Every pattern is counted from the moment its mode began, so a pulse always starts at full
 brightness instead of wherever the clock happened to be. Brightness here is what the eye sees,
@@ -49,6 +53,7 @@ OFF, LISTEN, THINK, SPEAK = "off", "listen", "think", "speak"
 ALARM, OFFLINE, NOTIFY, MUTED = "alarm", "offline", "notify", "muted"
 STARTING, ERROR, VOLUME, TIMER = "starting", "error", "volume", "timer"
 SOUND_OFF = "soundoff"
+MIC_OPEN = "micopen"
 #: Signals nobody needs bright at night, and how bright (as the eye sees it) night dimming still leaves them: under
 #: this a single LED's blink is hardly there.
 QUIET_AT_NIGHT = (STARTING, OFFLINE, NOTIFY, TIMER, SOUND_OFF)
@@ -96,6 +101,10 @@ CROSSFADE_SECONDS = 0.18
 WAKE_FLASH_SECONDS = 0.25
 #: The solid light of a muted microphone.
 MUTED_BRIGHTNESS = 1.0
+#: A microphone that may be open though it was to be muted: two flashes of this long, one such pause apart, every
+#: second. Never to be taken for the solid light of a muted one, nor for a ringing alarm's even blink.
+MIC_OPEN_EVERY = 1.0
+MIC_OPEN_FLASH = 0.12
 #: The steady light that says the sound is off: plainly lit, and plainly not the muted microphone's full light (as the
 #: eye sees it; a single LED is given 13 % of its power).
 SOUND_OFF_BRIGHTNESS = 0.4
@@ -108,12 +117,16 @@ SIGNAL_OVER_GLOW = 2.0
 GAMMA = 2.2
 
 
-def mode_for(snap: Snapshot, *, wakeword_only: bool, extras: bool, muted: bool = False) -> str:
-    """What the lamp is for, given the satellite's state."""
+def mode_for(snap: Snapshot, *, wakeword_only: bool, extras: bool, muted: bool = False,
+             mic_open: bool = False) -> str:
+    """What the lamp is for, given the satellite's state. `muted`: the microphone was read to be off; `mic_open`: it
+    was to be off and was not read so."""
     if extras and snap.alarm_ringing is not None and not snap.alarm_paused:
         return ALARM
     if muted:
         return MUTED                     # whatever else: the microphone being off is what to know
+    if mic_open:
+        return MIC_OPEN                  # and still more that it may not be
     if snap.state == "hearing":
         return LISTEN
     if snap.state in ("thinking", "speaking") and not wakeword_only:
@@ -149,6 +162,9 @@ def brightness(mode: str, t: float, *, pulse: bool, fade_from: float = 0.0) -> f
         return _wave(t, SPEAK_SECONDS, SPEAK_LOW, 1.0) if pulse else 1.0
     if mode == MUTED:
         return MUTED_BRIGHTNESS
+    if mode == MIC_OPEN:
+        phase = t % MIC_OPEN_EVERY
+        return 1.0 if phase < MIC_OPEN_FLASH or 2 * MIC_OPEN_FLASH <= phase < 3 * MIC_OPEN_FLASH else 0.0
     if mode == SOUND_OFF:
         return SOUND_OFF_BRIGHTNESS
     if mode == ALARM:
@@ -217,5 +233,7 @@ VOLUME_RGB: Tuple[int, int, int] = (255, 255, 255)
 TIMER_RGB: Tuple[int, int, int] = (0, 160, 255)
 WAKE_RGB: Tuple[int, int, int] = (255, 255, 255)
 MUTED_RGB: Tuple[int, int, int] = (255, 0, 0)
+#: Orange: neither the muted microphone's red nor the amber of a hub out of reach.
+MIC_OPEN_RGB: Tuple[int, int, int] = (255, 60, 0)
 #: Purple, towards magenta: not the microphone's red, and not the violet of the Mark 1's thinking eyes.
 SOUND_OFF_RGB: Tuple[int, int, int] = (180, 0, 200)
