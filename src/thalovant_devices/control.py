@@ -217,8 +217,13 @@ class Actions:
         items = answer.get("items")
         return items if isinstance(items, list) else None
 
-    def mic(self, muted: bool) -> None:
-        self._submit(lambda: self._call("POST", "/v1/mic", {"muted": bool(muted)}))
+    def mic(self, muted: bool, heard: Optional[Callable[[], None]] = None) -> None:
+        """`heard` is called once the satellite has answered, whatever it answered; never for a call not made or lost."""
+        def job() -> None:
+            if self._call("POST", "/v1/mic", {"muted": bool(muted)}) is not None and heard is not None:
+                heard()
+
+        self._submit(job)
 
     # -- the worker -----------------------------------------------------------
 
@@ -239,7 +244,7 @@ class Actions:
         if delta:
             self._call("POST", "/v1/volume/step", {"delta": delta})
 
-    def _call(self, method: str, route: str, body: Optional[Dict[str, Any]]) -> None:
+    def _call(self, method: str, route: str, body: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
         result: Optional[Dict[str, Any]] = None
         try:
             result = self.client.call(method, route, body)
@@ -251,6 +256,7 @@ class Actions:
             log.exception("control: %s %s failed", method, route)
         self.history.append((route, body, result))
         del self.history[:-64]
+        return result
 
     def _run(self) -> None:
         while True:

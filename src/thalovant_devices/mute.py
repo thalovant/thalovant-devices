@@ -27,7 +27,7 @@ was asked about: unless muted has been shown without a break since before the bu
 A node nothing has recorded from since it was made goes on publishing the flags it was made with, whatever it has been
 told. One that something is linked to reads as possibly open until it runs. One that nothing is linked to is not being
 heard: told all the same, it does not by itself keep "muted" from being shown while another microphone reads muted,
-and it is read as soon as something links to it. While such a warning stays and nothing changes, nothing is written
+and it is read at the next look after something links to it. While such a warning stays and nothing changes, nothing is written
 again for a while and the looks grow further apart.
 """
 
@@ -59,6 +59,10 @@ SEEN_SECONDS = 1.0
 #: to this, and such a node is told again only this often.
 IDLE_SECONDS = 8.0
 RETELL_SECONDS = 30.0
+#: News the satellite has not answered is sent again this much later (longer than a call may wait and take), this many
+#: times in all.
+TELL_AGAIN_SECONDS = 10.0
+TELL_TRIES = 6
 #: A reading older than this says nothing any more: a look that takes longer than the rest of this (a PipeWire that
 #: hangs, a board too loaded to answer) ends what was said.
 STALE_SECONDS = 6.0
@@ -203,11 +207,13 @@ def satellite_instance(control: Any) -> Optional[Tuple[int, int]]:
 
 
 class MicMute:
-    def __init__(self, owner: Callable[[], Optional[int]], keep: Path, *, tell: Optional[Callable[[bool], None]] = None,
+    def __init__(self, owner: Callable[[], Optional[int]], keep: Path, *,
+                 tell: Optional[Callable[[bool, Callable[[], None]], None]] = None,
                  satellite: Optional[Callable[[], Any]] = None, run: Callable[..., Any] = subprocess.run,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
-        """`owner` says which account's PipeWire it is (a uid, or None when that is not known yet). `satellite` says
-        which run of the satellite there is to tell (`satellite_instance`), or None when there is none."""
+        """`owner` says which account's PipeWire it is (a uid, or None when that is not known yet). `tell` takes the
+        news to the satellite and calls its second argument once the satellite has answered. `satellite` says which run
+        of the satellite there is to tell (`satellite_instance`), or None when there is none."""
         self.owner = owner
         self.keep_file = Path(keep)
         self.tell = tell
@@ -230,8 +236,10 @@ class MicMute:
         #: Seconds from one look to the next, and whether the last push had nothing it could usefully write.
         self._interval = REASSERT_SECONDS
         self._idle = False
-        #: What the satellite was last told, and which run of it: (muted, instance).
+        #: What the satellite was last sent, and which run of it: (muted, instance).
         self._told: Optional[Tuple[bool, Any]] = None
+        #: News not answered yet: (the same, tries left, when to send it again).
+        self._unheard: Optional[Tuple[Tuple[bool, Any], int, float]] = None
         #: A new mute is being carried out for the first time: nothing to warn of yet.
         self._fresh = False
         #: An unmute that has not been seen to take yet.
@@ -286,14 +294,15 @@ class MicMute:
                 self._held = ok if muted else None
                 self._interval = REASSERT_SECONDS
                 self._next = self._clock() + REASSERT_SECONDS
-                if ok:
-                    self._told = (muted, self._instance())
+                self._unheard = None                    # older news than this choice
+                news = (muted, self._instance()) if ok else None
+                if news is not None:
+                    self._told = news
             finally:
                 self._fresh = False
-        if ok:
+        if news is not None:
             log.info("the microphone is %s", "muted" if muted else "on again")
-            if self.tell is not None:
-                self.tell(muted)
+            self._send(news, TELL_TRIES)
         elif muted:
             log.error("could not mute the microphone: it may be open")
         else:
@@ -303,7 +312,8 @@ class MicMute:
     def keep(self) -> None:
         """Call often. While muted (or until an unmute has been taken) the microphones are looked at, and told again
         where need be, off the caller's thread, every `REASSERT_SECONDS` (further apart, up to `IDLE_SECONDS`, while
-        only nodes that cannot be read stand in the way)."""
+        only nodes that cannot be read stand in the way). News the satellite did not answer is sent again."""
+        self._send_again()
         if not (self.muted or self._unmuting) or self._clock() < self._next:
             return
         if self._worker is not None and self._worker.is_alive():
@@ -313,7 +323,7 @@ class MicMute:
         self._worker.start()
 
     def _again(self) -> None:
-        news: Optional[bool] = None
+        news: Optional[Tuple[bool, Any]] = None
         with self._lock:
             if not (self.muted or self._unmuting):
                 return
@@ -323,7 +333,7 @@ class MicMute:
             self._next = started + self._interval
             if ok and self._unmuting:
                 self._unmuting = False
-                self._told, news = (False, self._instance()), False
+                news = self._told = (False, self._instance())
                 log.info("the microphone is on again")
             if self.muted and ok != self._held:
                 self._held = ok
@@ -335,12 +345,35 @@ class MicMute:
                 # A mute that took only now, one kept from before this start, or a satellite that has started since.
                 instance = self._instance()
                 if instance is not None and self._told != (True, instance):
-                    self._told, news = (True, instance), True
-        if news is not None and self.tell is not None:
-            self.tell(news)
+                    news = self._told = (True, instance)
+        if news is not None:
+            self._send(news, TELL_TRIES)
 
     def _instance(self) -> Any:
         return True if self.satellite is None else self.satellite()
+
+    def _send(self, news: Tuple[bool, Any], tries: int) -> None:
+        if self.tell is None:
+            return
+        # Held as unanswered until the satellite answers: a call that is dropped or times out says nothing at all.
+        self._unheard = (news, tries - 1, self._clock() + TELL_AGAIN_SECONDS) if tries > 1 else None
+
+        def heard() -> None:
+            owed = self._unheard
+            if owed is not None and owed[0] == news:
+                self._unheard = None
+
+        self.tell(news[0], heard)
+
+    def _send_again(self) -> None:
+        owed = self._unheard
+        if owed is None or self._clock() < owed[2]:
+            return
+        news, tries, _ = owed
+        if news[0] != self.muted or news[1] != self._instance():
+            self._unheard = None                        # another choice, or another run of the satellite
+        elif not news[0] or self.off:                   # "muted" is only sent while it is seen to be so
+            self._send(news, tries)
 
     def _show_opening(self) -> None:
         if self.opening is None:

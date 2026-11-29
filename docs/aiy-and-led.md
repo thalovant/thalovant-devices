@@ -72,16 +72,18 @@ through PipeWire then hears silence (one that opens the ALSA device itself is no
   an idle board, longer on a loaded one). It is a PipeWire setting, not a switch that cuts the microphone.
 * **Two quick flashes mean the microphone may be open** though you muted it: PipeWire is still starting or is not
   running, the node did not take the mute, or nothing has recorded from it since it started (such a node cannot be
-  read, so with the satellite never started the flashes stay). While they last and nothing changes, the daemon looks
-  less often, every 8 seconds at most. A press starts no turn then either.
+  read until something records from it, usually the satellite). While they last and nothing changes, the daemon looks
+  less often, every 8 seconds at most, and notices a change at its next look. A press starts no turn then either.
 * **A second microphone that nothing uses** (a webcam's, say) cannot be read until something records from it. While
   nothing is linked to it, it is told the mute and does not keep the lamp from being solid, as long as another
-  microphone is read to be muted. It is read as soon as something links to it.
+  microphone is read to be muted. Once something links to it, it is read at the next look (two seconds while the lamp
+  is solid).
 * **A hold unmutes only if the lamp was already solid when you pressed the button** (for a second or more, and without a
   break while you held it). Otherwise it mutes: holding it on the flashes never opens the microphone, even if the mute
   takes while the button is down.
 * **The satellite is told** when a mute is seen to take, at a start of the board or of the satellite too: it plays its
-  two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone.
+  two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone. Where
+  it does not answer, it is sent again every ten seconds, six times in all.
 
 ## Sound off
 

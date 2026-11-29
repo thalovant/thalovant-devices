@@ -256,11 +256,13 @@ than the command:
 * **Where the mute cannot be seen to hold, the face warns instead**: eyes red and amber in turn, `MIC ON?` on the mouth
   (a ringing alarm and a timer's last minute still come first), until it holds. That is so while PipeWire is still
   starting, while it is not running, and while nothing has recorded from the microphone since it started: such a node
-  cannot be read, so with the satellite never started the warning stays. While it lasts and nothing changes, the daemon
-  looks less often, every 8 seconds at most. A knob press starts no turn then either.
+  cannot be read until something records from it (usually the satellite). While the warning lasts and nothing changes,
+  the daemon looks less often, every 8 seconds at most, and notices a change at its next look. A knob press starts no
+  turn then either.
 * **A second microphone that nothing uses** (a webcam's, say) cannot be read until something records from it. While
   nothing is linked to it, it is told the mute and does not keep the face from saying muted, as long as another
-  microphone is read to be muted. It is read as soon as something links to it.
+  microphone is read to be muted. Once something links to it, it is read at the next look (two seconds while the face
+  says muted).
 * **Holding the knob opens the microphone only if the face was already steady red when you pressed it** (for a second or
   more, and without a break while you held it). Otherwise it mutes: holding it on the warning never opens the
   microphone, even if the mute takes while the knob is down. `mark1 mute toggle` goes by the same rule, `mark1 mute off`

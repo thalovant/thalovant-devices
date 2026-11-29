@@ -18,10 +18,12 @@ from tests.pipewire import DUMMY, RAW, PipeWire, recorded
 from thalovant_devices import config, indicator, lamps, state
 from thalovant_devices.aiy import daemon as aiy
 from thalovant_devices.aiy import ktd202x
+from thalovant_devices.control import Actions, ControlError
 from thalovant_devices.mark1 import protocol
 from thalovant_devices.mark1.daemon import Mark1Service
 from thalovant_devices.mute import (COMMAND_TIMEOUT, IDLE_SECONDS, PUSH_SECONDS, REASSERT_SECONDS, SEEN_SECONDS,
-                                    SETTLE_SECONDS, STALE_SECONDS, MicMute, microphones_in, satellite_instance)
+                                    SETTLE_SECONDS, STALE_SECONDS, TELL_AGAIN_SECONDS, TELL_TRIES, MicMute,
+                                    microphones_in, satellite_instance)
 
 VIRTUAL, BY_HAND = "array_source.speech", "array_source.all"
 
@@ -32,10 +34,17 @@ class Base(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.keep = Path(tmp.name) / "mute"
         self.pw, self.told, self.now, self.slept = PipeWire(), [], [10.0], []
+        self.deaf_satellite = False
 
     def make(self, uid=1000):
-        return MicMute(lambda: uid, self.keep, tell=self.told.append, run=self.pw, clock=lambda: self.now[0],
+        return MicMute(lambda: uid, self.keep, tell=self.tell, run=self.pw, clock=lambda: self.now[0],
                        sleep=self.slept.append)
+
+    def tell(self, muted, heard):
+        """The satellite is told, and answers unless it is `deaf_satellite`."""
+        self.told.append(muted)
+        if not self.deaf_satellite:
+            heard()
 
     def again(self, mute, after=REASSERT_SECONDS + 0.1):
         """One look from the daemon's loop, a while later."""
@@ -598,7 +607,7 @@ class SatelliteTests(Base):
 
     def make_told(self):
         self.instance = ["first"]
-        return MicMute(lambda: 1000, self.keep, tell=self.told.append, satellite=lambda: self.instance[0],
+        return MicMute(lambda: 1000, self.keep, tell=self.tell, satellite=lambda: self.instance[0],
                        run=self.pw, clock=lambda: self.now[0], sleep=self.slept.append)
 
     def look(self, mute, times=1):
@@ -652,6 +661,77 @@ class SatelliteTests(Base):
         mute.set(True)
         self.look(mute, 3)
         self.assertEqual(self.told, [True])
+
+    def test_news_it_does_not_answer_is_sent_again_until_it_does(self):
+        mute = self.make_told()
+        self.deaf_satellite = True
+        mute.set(True)
+        for _ in range(4):
+            self.look(mute)                                        # eight seconds: the call may still be on its way
+        self.assertEqual(self.told, [True])
+        self.look(mute)
+        self.assertEqual(self.told, [True, True])
+        self.deaf_satellite = False
+        for _ in range(20):
+            self.look(mute)
+        self.assertEqual(self.told, [True, True, True])            # answered, and no more
+
+    def test_it_gives_up_after_a_few_tries(self):
+        mute = self.make_told()
+        self.deaf_satellite = True
+        mute.set(True)
+        for _ in range(100):
+            self.look(mute)
+        self.assertEqual(self.told, [True] * TELL_TRIES)
+
+    def test_an_unmute_not_answered_is_sent_again_and_a_newer_choice_replaces_it(self):
+        mute = self.make_told()
+        mute.set(True)
+        self.deaf_satellite = True
+        mute.set(False)
+        self.now[0] += TELL_AGAIN_SECONDS + 0.1
+        mute.keep()                                                # nothing to look at: only the news is owed
+        self.assertEqual(self.told, [True, False, False])
+        self.pw.deaf = self.pw.wpctl_fails = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            mute.set(True)
+        for _ in range(12):
+            self.now[0] += TELL_AGAIN_SECONDS + 0.1
+            mute._next = float("inf")
+            mute.keep()
+        self.assertEqual(self.told, [True, False, False])          # "on again" is no longer so
+
+    def test_muted_is_not_sent_again_while_it_is_not_seen(self):
+        mute = self.make_told()
+        self.deaf_satellite = True
+        mute.set(True)
+        self.pw.down = True
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute, 8)
+        self.assertEqual(self.told, [True])
+        self.pw.down = False
+        self.look(mute, 2)
+        self.assertEqual(self.told, [True, True])
+
+    def test_the_daemons_call_says_whether_the_satellite_answered(self):
+        class Client:
+            answer = {"ok": False, "kind": "http_404"}
+
+            def call(inner, method, route, body):
+                if inner.answer is None:
+                    raise ControlError("no satellite is listening")
+                return inner.answer
+
+        client, heard = Client(), []
+        actions = Actions(client)
+        self.addCleanup(actions.close)
+        with self.assertLogs("thalovant.devices.control", level="WARNING"):
+            actions.mic(True, lambda: heard.append("refused"))     # an answer all the same: not sent again
+            actions.drain()
+            client.answer = None
+            actions.mic(True, lambda: heard.append("lost"))
+            actions.drain()
+        self.assertEqual(heard, ["refused"])
 
     def test_a_start_of_the_satellite_is_a_new_control_file(self):
         path = self.keep.with_name("control.json")
