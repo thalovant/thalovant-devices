@@ -90,6 +90,7 @@ def build(cfg: Section, state_path: Any, control_path: Any) -> Optional[Indicato
     if cfg.mute_hold_seconds > 0 and cfg.button != "none":      # "none": the button's pin is not ours
         service.mute = MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-aiy", tell=service.actions.mic,
                                satellite=lambda: satellite_instance(control_path))
+        service.mute.drawn(False)                       # there is a lamp, and it has not said muted yet
     if cfg.button != "none":
         try:
             from gpiozero import Button

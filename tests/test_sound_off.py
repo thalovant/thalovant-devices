@@ -164,6 +164,15 @@ class Mute:
     muted = off = True
     unsure = False
 
+    def shown(self):
+        return self.off, self.unsure
+
+    def drawn(self, muted):
+        pass
+
+    def alarm(self):
+        pass
+
     def keep(self):
         pass
 

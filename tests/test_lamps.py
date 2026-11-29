@@ -492,6 +492,22 @@ class SignalTests(unittest.TestCase):
         self.assertNotEqual(written[-1][0], written[-2][0])
         self.assertGreater(sum(written[-1][1]), sum(written[-2][1]))
 
+    def test_the_register_driver_says_when_the_chip_did_not_take_it(self):
+        took = [False]
+
+        class Driver:
+            def apply(self, pattern, rgb, state):
+                return took[0]
+
+            def off(self):
+                return took[0]
+
+        lamp = lamps.RgbLamp(Driver())
+        self.assertFalse(lamp.show(indicator.MUTED, 0.0, pulse=True, color=(0, 255, 0)))
+        took[0] = True
+        self.assertTrue(lamp.show(indicator.MUTED, 0.1, pulse=True, color=(0, 255, 0)))
+        self.assertTrue(lamp.show(indicator.MUTED, 0.2, pulse=True, color=(0, 255, 0)))       # as it already is
+
     def test_the_failure_blinks_three_times_on_the_chips_own_pattern(self):
         self.assertIn("tflash=1;", ktd202x.blink(indicator.ERROR_BLINK * 2000))
         self.assertEqual(indicator.ERROR_BLINK * 2000, 384)                      # exactly what the chip does
@@ -633,9 +649,11 @@ class MulticolorTests(unittest.TestCase):
         lamp = lamps.MulticolorLamp(str(self.dir))
         real = lamp._write
         lamp._write = lambda n, t: False
-        lamp.show(indicator.LISTEN, 0.0, pulse=False, color=(0, 255, 0))
+        self.assertFalse(lamp.show(indicator.LISTEN, 0.0, pulse=False, color=(0, 255, 0)))
+        lamp._write = lambda n, t: n != "multi_intensity" and real(n, t)    # the colour alone refused
+        self.assertFalse(lamp.show(indicator.LISTEN, 0.05, pulse=False, color=(0, 255, 0)))
         lamp._write = real
-        lamp.show(indicator.LISTEN, 0.1, pulse=False, color=(0, 255, 0))
+        self.assertTrue(lamp.show(indicator.LISTEN, 0.1, pulse=False, color=(0, 255, 0)))
         self.assertEqual(self.read("multi_intensity"), "0 255 0")
 
     def test_the_aiy_daemon_picks_it_up_when_there_is_no_old_driver(self):

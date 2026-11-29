@@ -37,6 +37,13 @@ class DeviceError(RuntimeError):
 Rgb = Tuple[int, int, int]
 
 
+def _scale(brightness: float, mode: str) -> float:
+    """The share of full power the configured brightness leaves `mode`."""
+    if mode in (indicator.MUTED, indicator.MIC_OPEN):
+        return max(brightness, indicator.MIC_LEAST)
+    return brightness
+
+
 class PwmLamp:
     """A single LED on a GPIO pin, dimmed by software PWM (gpiozero)."""
 
@@ -56,13 +63,14 @@ class PwmLamp:
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False, steady: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> bool:
         if level is None:
             level = indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
-        value = round(indicator.duty(level) * self.scale, 3)
+        value = round(indicator.duty(level) * _scale(self.scale, mode), 3)
         if value != self._value:
-            self._value = value
             self.device.value = value
+            self._value = value
+        return True
 
     def close(self) -> None:
         try:
@@ -83,9 +91,10 @@ class RgbLamp:
         self.speaking_color = speaking_color
         self._mode: Optional[tuple] = None
         self._dim = 1.0                           # the share of full power night leaves a quiet signal
+        self._shown_as = indicator.OFF            # what the write under way is for
 
     def _scaled(self, rgb: Rgb, factor: float = 1.0) -> Rgb:
-        k = self.scale * factor * self._dim
+        k = _scale(self.scale, self._shown_as) * factor * self._dim
         return (int(rgb[0] * k), int(rgb[1] * k), int(rgb[2] * k))
 
     def _signal(self, mode: str, urgent: bool) -> Rgb:
@@ -98,7 +107,7 @@ class RgbLamp:
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False, steady: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> bool:
         # The chip makes its own patterns, so `t`, `fade_from` and `tint` say nothing here, and `level` only for the
         # volume. Night (`dim`) and a timer's last seconds (`urgent`) are patterns of their own. `steady`: the caller
         # keeps the signal's rhythm itself (it blinks over the sound-off light, which the chip's patterns cannot), so
@@ -106,8 +115,9 @@ class RgbLamp:
         key = (mode, pulse, color, round(level, 2) if mode == indicator.VOLUME and level is not None else None,
                round(dim, 3), urgent, steady)
         if key == self._mode:
-            return
+            return True
         self._dim = indicator.duty(dim)
+        self._shown_as = mode
         if steady:
             ok = self.driver.apply(None, self._signal(mode, urgent), ktd202x.ON)
         elif mode in indicator.TURN:
@@ -149,6 +159,7 @@ class RgbLamp:
             ok = self.driver.off()
         # A write the chip did not take (an I2C hiccup) is tried again on the next pass, not forgotten.
         self._mode = key if ok else None
+        return ok
 
     def close(self) -> None:
         self.driver.reset()
@@ -202,13 +213,13 @@ class MulticolorLamp:
 
     def show(self, mode: str, t: float, *, pulse: bool, color: Rgb, fade_from: float = 0.0,
              level: Optional[float] = None, tint: Optional[Rgb] = None, dim: float = 1.0,
-             urgent: bool = False, steady: bool = False) -> None:
+             urgent: bool = False, steady: bool = False) -> bool:
         seen = level if level is not None else indicator.brightness(mode, t, pulse=pulse, fade_from=fade_from)
-        level = int(round(indicator.duty(seen) * self.scale * self.maximum))
+        level = int(round(indicator.duty(seen) * _scale(self.scale, mode) * self.maximum))
         if level <= 0:
             if self._level != 0 and self._write("brightness", "0"):
                 self._level = 0
-            return
+            return self._level == 0
         if mode != indicator.OFF:                 # a fade keeps the colour the turn ended in
             colour = tint if tint is not None else self.colour_of(mode, color)
             if colour != self._colour:
@@ -218,6 +229,7 @@ class MulticolorLamp:
                     self._level = -1              # the driver applies a colour with the next brightness
         if level != self._level and self._write("brightness", str(level)):
             self._level = level
+        return self._level == level and (mode == indicator.OFF or colour == self._colour)
 
     def close(self) -> None:
         self._write("brightness", "0")
@@ -280,8 +292,8 @@ class IndicatorService:
         self._held = True
         if self.mute is not None:
             self._flash_until = 0.0
-            self.mute.toggle(self._mono() - self._down_at if self._down_at is not None
-                             else float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
+            self.mute.toggle(self._down_at if self._down_at is not None
+                             else self._mono() - float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
 
     def button_up(self) -> None:
         if not self._held:
@@ -303,16 +315,22 @@ class IndicatorService:
 
     def tick(self, snap: Snapshot, now: float) -> None:
         if self.mute is not None:
+            if self.cfg.extras and snap.alarm_ringing is not None and not snap.alarm_paused:
+                # First: a hold judged from here on finds nothing on show, and a try that `keep` starts counts it.
+                self.mute.drawn(False)
+                self.mute.alarm()
             self.mute.keep()
+        muted, mic_open = self.mute.shown() if self.mute is not None else (False, False)
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
-                                  muted=self.mute is not None and self.mute.off,
-                                  mic_open=self.mute is not None and self.mute.unsure)
+                                  muted=muted, mic_open=mic_open)
         if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until
                 and snap.state in ("listening", "starting", "down")):
             mode = indicator.LISTEN
         elif mode != indicator.OFF:
             self._flash_until = 0.0
         mode = self._signals(snap, mode, now)
+        if self.mute is not None and mode != indicator.MUTED:
+            self.mute.drawn(False)                    # said before something else is drawn
         if mode != self.mode:
             self._blend, self._blend_seconds = None, 0.0
             coloured = hasattr(self.lamp, "colour_of")
@@ -383,7 +401,10 @@ class IndicatorService:
             self._last = (seen, tint)
         else:
             self._last = (seen, color)
-        self.lamp.show(shown, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from, level=level, **extra)
+        wrote = self.lamp.show(shown, now - self._since, pulse=self.cfg.pulse, color=color, fade_from=self._fade_from,
+                               level=level, **extra)
+        if self.mute is not None and mode == indicator.MUTED:
+            self.mute.drawn(wrote is not False)       # and "muted" only once the lamp has taken it
         # A timer's lamp is dark nearly all the time, and the sound-off light stands still: no need to look at either
         # fifty times a second.
         self._moving = mode not in (indicator.OFF, indicator.TIMER, indicator.SOUND_OFF) or (

@@ -265,8 +265,9 @@ than the command:
   says muted).
 * **Holding the knob opens the microphone only if the face was already steady red when you pressed it** (for a second or
   more, and without a break while you held it). Otherwise it mutes: holding it on the warning never opens the
-  microphone, even if the mute takes while the knob is down. `mark1 mute toggle` goes by the same rule, `mark1 mute off`
-  takes the mute back whatever the face shows, and `mark1 status` says `muted` and `mic_may_be_open`.
+  microphone, even if the mute takes while the knob is down, and so does holding it while a ringing alarm has the face.
+  `mark1 mute toggle` goes by the same rule, `mark1 mute off` takes the mute back whatever the face shows, and
+  `mark1 status` says `muted` and `mic_may_be_open`.
 * Only the capture nodes of sound cards and Bluetooth microphones are muted: every program that records through PipeWire
   then hears silence. A program that opens the ALSA device itself, past PipeWire, is not stopped.
 

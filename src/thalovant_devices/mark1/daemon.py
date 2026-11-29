@@ -41,6 +41,9 @@ RESET_EVERY = 300.0
 TICK_SECONDS = 0.05
 #: How long the knob has been held when our firmware reports it (`MUTE_HOLD_TIME` in the firmware).
 KNOB_HOLD_SECONDS = 3.0
+#: How long an unmute waits for the face that stops saying muted to be on the wire. A faceplate that takes longer, or
+#: is not there, does not keep the microphone from being opened.
+DRAIN_SECONDS = 1.0
 #: While it speaks: the mouth is only as close to the sound as the loop is quick.
 SPEAKING_TICK_SECONDS = 0.02
 
@@ -124,8 +127,11 @@ class Mark1Service:
                                                           tell=self.actions.mic,
                                                           satellite=lambda: satellite_instance(control_path))
         self.mute.opening = self._show_opening
+        self.mute.drawn(False)                      # there is a face, and it has not said muted yet
         #: What this tick is drawing from.
         self._frame: Optional[tuple] = None
+        #: `link.lost` as of the last tick.
+        self._lost = 0
         self.director.weather._ask = self.actions.ask_quietly
         self.director.schedule.fetch = self.actions.alarms
         self._socket_path = socket_path
@@ -151,10 +157,29 @@ class Mark1Service:
         if self._frame is None:
             return
         self.director.mic_muted = self.director.mic_open = False
-        self.director.tick(*self._frame)
+        self.mute.drawn(False)
+        deadline = time.monotonic() + DRAIN_SECONDS
+        while True:
+            lost = self.link.lost
+            self.director.tick(*self._frame)
+            if not self.director.drew:
+                self.director.blank()               # it cannot be drawn on just now, and may still look muted
+            left = deadline - time.monotonic()
+            if not self.link.drain(max(0.0, left)) or self.link.lost == lost or left <= 0:
+                return
+            # A line was lost on the way, perhaps the one that ends "muted": drawn again before the microphone opens.
+            self.director.handle("redraw", protocol.Event("redraw"), self._frame[1])
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
+        if self.director.rings(snap):
+            # Before anything this tick does: an unmute asked in it may draw this frame, alarm and all.
+            self.mute.drawn(False)
+            self.mute.alarm()
+        if self.link.lost != self._lost:
+            # What was on show may not have arrived: "muted" counts again from the redraw.
+            self._lost = self.link.lost
+            self.mute.drawn(False)
         while True:
             try:
                 kind, event = self.events.get_nowait()
@@ -163,7 +188,7 @@ class Mark1Service:
             if kind == "silent":
                 self._silent(now)
             if kind == protocol.MUTE and self.cfg.buttons.enabled:
-                self.mute.toggle(KNOB_HOLD_SECONDS + max(0.0, time.monotonic() - event.at))
+                self.mute.toggle(event.at - KNOB_HOLD_SECONDS)
             self.director.handle(kind, event, now)
         while True:
             try:
@@ -177,9 +202,9 @@ class Mark1Service:
             except Exception as error:  # noqa: BLE001 - a tool's odd request must not cost the faceplate a tick
                 reply.put({"ok": False, "error": "%s: %s" % (type(error).__name__, error)})
         self.mute.keep()
-        self.director.mic_muted = self.mute.off
-        self.director.mic_open = self.mute.unsure
+        self.director.mic_muted, self.director.mic_open = self.mute.shown()
         self.director.tick(snap, now)
+        self.mute.drawn(self.director.shows_mute)
 
     def interval(self) -> float:
         return SPEAKING_TICK_SECONDS if self.director.speaking else TICK_SECONDS
@@ -219,7 +244,8 @@ class Mark1Service:
         name = command.get("cmd")
         d = self.director
         if name == "status":
-            return {"ok": True, **d.status(), "muted": self.mute.off, "mic_may_be_open": self.mute.unsure,
+            muted, may_be_open = self.mute.shown()
+            return {"ok": True, **d.status(), "muted": muted, "mic_may_be_open": may_be_open,
                     "writes": self.link.writes, "reconnects": self.link.reconnects,
                     "resends": self.link.resends, "fallbacks": self.link.fallbacks}
         if name == "text":
