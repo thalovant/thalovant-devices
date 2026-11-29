@@ -1,3 +1,31 @@
+thalovant-devices (0.13.2) unstable; urgency=medium
+
+  * Security: a muted microphone could be open while the lamp or the face said
+    muted.  A start of PipeWire or WirePlumber can leave a sound card's node
+    never told its mute, and telling the card again does nothing.  Muted is now
+    shown only while every capture node is read to be muted, and a node the
+    card did not reach is written directly; a repair never unmutes.
+  * A mute that is not seen to hold shows as a microphone that may be open: two
+    quick flashes, orange on the Bonnet; red and amber eyes and "MIC ON?" on
+    the Mark 1.  The daemons look every two seconds while muted (it was five),
+    and less often while such a warning stays and nothing changes.
+  * A held button or knob unmutes only where muted was shown before it was
+    pressed, and mutes otherwise: a mute that takes while it is down is not
+    undone by it.  The Mark 1 face stops saying muted before an unmute opens
+    the microphone.
+  * A microphone nothing is linked to and that cannot be read yet does not keep
+    muted from being shown while another is read to be muted.
+  * The satellite is told of a mute whenever it is first seen to hold, after a
+    start too and after the satellite restarts, and again where it does not
+    answer.
+  * The mute also covers sources made by hand over a sound card, and Bluetooth
+    microphones.
+  * `mark1 status` says `mic_may_be_open`.
+  * The board tool saves a PipeWire volume on the sound card and reads it back:
+    right after a start it could reach the node alone.
+
+ -- Thalovant <hello@thalovant.com>  Sat, 28 Nov 2026 23:30:00 -0500
+
 thalovant-devices (0.13.1) unstable; urgency=medium
 
   * Licensed under the Apache License 2.0; the kernel drivers and the faceplate

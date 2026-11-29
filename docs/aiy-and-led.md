@@ -14,7 +14,8 @@ led:
   gpio: 25              # BCM number. The LED is driven only when this is set.
 ```
 
-Holding the button mutes the microphone.
+Holding the button mutes the microphone, and holding it again unmutes it
+([muting the microphone](#muting-the-microphone)).
 
 ## What each lamp shows
 
@@ -25,6 +26,7 @@ Holding the button mutes the microphone.
 | speaking | moving with the sound, bright on the loud parts, dim in the gaps (teal on the Bonnet: `speaking_color`); without the satellite's speech timeline a slow breath |
 | waiting | off, after a 0.4 s fade |
 | muted (the button held for 3 s) | solid, red on the Bonnet, until held again (an alarm still blinks) |
+| the microphone may be open: a mute that is not seen to hold | two quick flashes a second, orange on the Bonnet (one flash a second with Google's own driver, `aiy.sysfs`; an alarm still blinks) |
 | silent: the volume is muted or at zero | a steady dim light, purple on the Bonnet, for as long as that lasts; other signals blink over it ([sound off](#sound-off)) |
 | ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
 | out of reach: the hub is down, or the satellite is (`extras`) | two short blinks every eight seconds, amber on the Bonnet (one flash with Google's own driver, `aiy.sysfs`) |
@@ -36,7 +38,7 @@ Holding the button mutes the microphone.
 
 The starting, offline, notification and timer signals and the sound-off light are dimmed at night (`night_start`,
 `night_end`, `night_brightness`: 22:00 to 06:00 at 0.35; a signal that is already faint keeps enough light to be seen,
-and 0 turns these off at night, except the sound-off light, which like a mute is never made dark). A waiting notification keeps the lamp from a running timer until the timer's last ten seconds, and
+and 0 turns these off at night, except the sound-off light, which like a mute and its warning is never made dark). A waiting notification keeps the lamp from a running timer until the timer's last ten seconds, and
 the lamp ticks for a timer only while it is the next thing due (an alarm or a reminder due first has the satellite
 name that instead).
 
@@ -54,7 +56,34 @@ is gamma-corrected so that a breath looks even. `pulse: false` keeps the lamp st
 `wakeword_only: true` lights the lamp only while the satellite is *hearing* you, not while it thinks or speaks.
 (That is what the OVOS plugins did in practice, because they turned the lamp off at the end of recording; their READMEs, and
 this daemon's default, say on until the turn ends.) `extras: false` leaves only the turn's light and the two mutes'
-(the microphone's and the sound's).
+(the microphone's, its warning included, and the sound's).
+
+## Muting the microphone
+
+Holding the button for `mute_hold_seconds` (3) mutes the board's PipeWire capture nodes: every program that records
+through PipeWire then hears silence (one that opens the ALSA device itself is not stopped). It needs PipeWire.
+
+* **Solid means the microphone was read to be muted**: both mute flags set, as `pw-dump` shows them, on every capture
+  node that can be heard. What `wpctl get-volume` shows is not enough: a start of PipeWire or WirePlumber can leave the node open under a
+  `[MUTED]` sound card, where `wpctl set-mute` again changes nothing. The daemon then writes the node directly.
+* **Your choice is kept** across restarts of the daemon, of PipeWire, of WirePlumber and of the board, and enforced
+  again each time: the daemon looks every two seconds while muted. **In between, the microphone is not guaranteed to be
+  closed**: after a restart a new node can be open, under a lamp still solid, until the next look (about two seconds on
+  an idle board, longer on a loaded one). It is a PipeWire setting, not a switch that cuts the microphone.
+* **Two quick flashes mean the microphone may be open** though you muted it: PipeWire is still starting or is not
+  running, the node did not take the mute, or nothing has recorded from it since it started (such a node cannot be
+  read until something records from it, usually the satellite). While they last and nothing changes, the daemon looks
+  less often, every 8 seconds at most, and notices a change at its next look. A press starts no turn then either.
+* **A second microphone that nothing uses** (a webcam's, say) cannot be read until something records from it. While
+  nothing is linked to it, it is told the mute and does not keep the lamp from being solid, as long as another
+  microphone is read to be muted. Once something links to it, it is read at the next look (two seconds while the lamp
+  is solid).
+* **A hold unmutes only if the lamp was already solid when you pressed the button** (for a second or more, and without a
+  break while you held it). Otherwise it mutes: holding it on the flashes never opens the microphone, even if the mute
+  takes while the button is down.
+* **The satellite is told** when a mute is seen to take, at a start of the board or of the satellite too: it plays its
+  two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone. Where
+  it does not answer, it is sent again every ten seconds, six times in all.
 
 ## Sound off
 

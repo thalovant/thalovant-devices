@@ -60,6 +60,8 @@ PACKAGED_DEVICES = {("mark1", "enabled"): "auto", ("mark1", "mouth", "idle"): "b
 TRY_VOICE = "import sys; from thalovant_voice.config import load; load(sys.argv[1])"
 #: The first satellite that measures its own room.
 CALIBRATES = (0, 12, 69)
+#: How many times, a second apart, a PipeWire volume is waited for on its sound card.
+LEVEL_TRIES = 30
 BEGIN, END = "# >>> thalovant board profile", "# <<< thalovant board profile"
 OFF_MARK = "# thalovant board profile, was: "
 OK, DIFFERS, MISSING = "ok", "differs", "missing"
@@ -287,6 +289,43 @@ def named(path: Tuple[str, ...]) -> str:
     return ".".join(path)
 
 
+def level_on_card(graph: Any, which: str) -> Tuple[bool, Optional[float]]:
+    """What a sound card holds of the default microphone's or speaker's level, from `pw-dump`.
+
+    (whether that default is, or may be, a sound card's; the level on the card's route, on `wpctl`'s scale, or None
+    while PipeWire does not list it). A card's node holds a level of its own as well, and `wpctl set-volume` given
+    before the card's routes are known writes that one alone, where nothing saves it.
+    """
+    nodes, cards, default = [], {}, None
+    for item in graph if isinstance(graph, list) else []:
+        if not isinstance(item, dict):
+            continue
+        info = item.get("info") or {}
+        if str(item.get("type", "")).endswith(":Node"):
+            nodes.append(info.get("props") or {})
+        elif str(item.get("type", "")).endswith(":Device"):
+            cards[item.get("id")] = info.get("params") or {}
+        elif (item.get("props") or {}).get("metadata.name") == "default":
+            for entry in item.get("metadata") or []:
+                if entry.get("key") == "default.audio." + which and isinstance(entry.get("value"), dict):
+                    default = entry["value"].get("name")
+    props = next((p for p in nodes if default and p.get("node.name") == default), None)
+    if props is None:
+        return True, None
+    if "device.id" not in props:
+        return False, None                       # a virtual device: its node is the one place there is
+    params = cards.get(props["device.id"]) or {}
+    active = [p.get("index") for p in params.get("Profile") or []]
+    for route in params.get("Route") or []:
+        if (route.get("direction") == ("Input" if which == "source" else "Output")
+                and route.get("device") == props.get("card.profile.device")
+                and (not active or route.get("profile") in active)):
+            volumes = (route.get("props") or {}).get("channelVolumes")
+            if volumes:
+                return True, max(volumes) ** (1.0 / 3.0)
+    return True, None
+
+
 def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -452,6 +491,41 @@ class Board:
         code, out = self.run(["wpctl", "get-volume", node], self.user, 30)
         match = re.search(r"([0-9]+\.[0-9]+)", out)
         return float(match.group(1)) if code == 0 and match else None
+
+    def card_level(self, which: str) -> Tuple[bool, Optional[float]]:
+        code, out = self.run(["pw-dump"], self.user, 30)
+        try:
+            graph = json.loads(out) if code == 0 else None
+        except ValueError:
+            graph = None
+        return level_on_card(graph, which)
+
+    def set_level(self, which: str, want: float) -> None:
+        """A PipeWire volume, set where it is kept. Right after a start `wpctl set-volume` can write the node alone:
+        so the card's route is waited for, written, and read back."""
+        node = "@DEFAULT_AUDIO_SOURCE@" if which == "source" else "@DEFAULT_AUDIO_SINK@"
+        command = ["wpctl", "set-volume", node, "%.2f" % want]
+        if self.dry_run:
+            have = self.volume(which)
+            if have is None or abs(have - want) >= 0.005:
+                self.must(command, self.user)
+            return
+        for attempt in range(LEVEL_TRIES + 1):
+            have = self.volume(which)
+            card, kept = self.card_level(which)
+            known = not card or kept is not None
+            if (known and have is not None and abs(have - want) < 0.005
+                    and (kept is None or abs(kept - want) < 0.005)):
+                return
+            if attempt == LEVEL_TRIES:
+                break                            # the last write has been read back
+            if known:
+                self.must(command, self.user)
+            self.sleep(1.0)
+        if not known:
+            self.must(command, self.user)        # set at least where it can be
+        self.say("  the %s's volume did not reach its sound card, which is what PipeWire saves: it may be lost at the "
+                 "next restart. Run `apply` again, and see `wpctl status`." % which)
 
     def mixer_value(self, control: str) -> Optional[str]:
         code, out = self.run(["amixer", "-c", self.profile["mixer"]["card"], "cget", "name=%s" % control], self.user, 30)
@@ -897,10 +971,7 @@ class Board:
         if not self.dry_run:
             self.wait_for_audio()
         for which, want in self.audio_levels().items():
-            have = self.volume(which)
-            if have is None or abs(have - want) >= 0.005:
-                node = "@DEFAULT_AUDIO_SOURCE@" if which == "source" else "@DEFAULT_AUDIO_SINK@"
-                self.must(["wpctl", "set-volume", node, "%.2f" % want], self.user)
+            self.set_level(which, want)
         return files_changed
 
     def wait_for_audio(self, tries: int = 60) -> None:

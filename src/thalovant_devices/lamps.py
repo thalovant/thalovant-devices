@@ -124,6 +124,10 @@ class RgbLamp:
             ok = self.driver.apply(ktd202x.pattern_command(8000, 0.016), self._signal(mode, urgent), ktd202x.PATTERN)
         elif mode == indicator.MUTED:
             ok = self.driver.apply(None, self._scaled(indicator.MUTED_RGB, indicator.MUTED_BRIGHTNESS), ktd202x.ON)
+        elif mode == indicator.MIC_OPEN:
+            # The chip makes one flash a period, not two.
+            ok = self.driver.apply(ktd202x.pattern_command(indicator.MIC_OPEN_EVERY * 1000, 0.25),
+                                   self._scaled(indicator.MIC_OPEN_RGB), ktd202x.PATTERN)
         elif mode == indicator.SOUND_OFF:
             ok = self.driver.apply(None, self._scaled(indicator.SOUND_OFF_RGB,
                                                       indicator.duty(indicator.SOUND_OFF_BRIGHTNESS)), ktd202x.ON)
@@ -191,6 +195,7 @@ class MulticolorLamp:
         return {indicator.THINK: self.thinking_color, indicator.SPEAK: self.speaking_color,
                 indicator.ALARM: indicator.ALARM_RGB, indicator.OFFLINE: indicator.OFFLINE_RGB,
                 indicator.NOTIFY: indicator.NOTIFY_RGB, indicator.MUTED: indicator.MUTED_RGB,
+                indicator.MIC_OPEN: indicator.MIC_OPEN_RGB,
                 indicator.SOUND_OFF: indicator.SOUND_OFF_RGB,
                 indicator.STARTING: indicator.STARTING_RGB, indicator.ERROR: indicator.ERROR_RGB,
                 indicator.VOLUME: indicator.VOLUME_RGB, indicator.TIMER: indicator.TIMER_RGB}.get(mode, color)
@@ -256,6 +261,8 @@ class IndicatorService:
         self._blend_seconds = 0.0
         self._last: Optional[Tuple[float, Rgb]] = None
         self._held = False
+        #: When the button last went down: what a hold does depends on what the lamp showed then.
+        self._down_at: Optional[float] = None
         self._flash_until = 0.0
         self.mode = indicator.OFF
         self._since = 0.0
@@ -266,13 +273,15 @@ class IndicatorService:
     # With a mute, a press is told when the button is let go: until then it may become a hold.
     def button_down(self) -> None:
         self._held = False
+        self._down_at = self._mono()
 
     def button_held(self) -> None:
         """The button has been down for the mute's time (called from the button's own thread)."""
         self._held = True
         if self.mute is not None:
             self._flash_until = 0.0
-            self.mute.toggle()
+            self.mute.toggle(self._mono() - self._down_at if self._down_at is not None
+                             else float(getattr(self.cfg, "mute_hold_seconds", 0.0)))
 
     def button_up(self) -> None:
         if not self._held:
@@ -283,8 +292,8 @@ class IndicatorService:
         """The button was pressed (called from the button's own thread)."""
         if self.button_action == "none":
             return
-        if self.mute is not None and self.mute.muted and self.button_action in ("action", "listen"):
-            # Muted: a turn would hear nothing. A press still silences what rings or talks.
+        if self.mute is not None and (self.mute.muted or self.mute.off) and self.button_action in ("action", "listen"):
+            # Muted, or meant to be: no turn is started. A press still silences what rings or talks.
             (self.actions.press if self.mode == indicator.ALARM else self.actions.stop)()
             return
         {"action": self.actions.press, "listen": self.actions.listen, "stop": self.actions.stop}[self.button_action]()
@@ -296,7 +305,8 @@ class IndicatorService:
         if self.mute is not None:
             self.mute.keep()
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
-                                  muted=self.mute is not None and self.mute.off)
+                                  muted=self.mute is not None and self.mute.off,
+                                  mic_open=self.mute is not None and self.mute.unsure)
         if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until
                 and snap.state in ("listening", "starting", "down")):
             mode = indicator.LISTEN
@@ -411,7 +421,7 @@ class IndicatorService:
                 self._volume = volume
         if mode == indicator.LISTEN:
             self._error_until = 0.0                     # a new request: the old one's failure is over
-        if not self.cfg.extras or mode in (indicator.ALARM, indicator.MUTED):
+        if not self.cfg.extras or mode in (indicator.ALARM, indicator.MUTED, indicator.MIC_OPEN):
             return mode
         if now < self._error_until:
             return indicator.ERROR

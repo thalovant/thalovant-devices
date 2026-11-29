@@ -24,8 +24,9 @@ exists instead of strings scattered through a daemon:
 from __future__ import annotations
 
 import re
+import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 from .bitmap import Bitmap
@@ -370,6 +371,8 @@ MENU_LINES = {
 class Event:
     kind: str
     value: str = ""
+    #: When it was heard (`time.monotonic`): a held knob's report is about what was on the face before that.
+    at: float = field(default_factory=time.monotonic, compare=False)
 
 
 class LineParser:

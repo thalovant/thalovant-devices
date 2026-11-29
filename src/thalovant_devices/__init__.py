@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 """Pi add-on devices for a Thalovant voice satellite."""
 
-__version__ = "0.13.1"
+__version__ = "0.13.2"

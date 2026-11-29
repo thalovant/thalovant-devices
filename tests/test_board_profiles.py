@@ -3,6 +3,7 @@
 """profiles/board.py against a board made of a temporary directory and scripted commands."""
 
 import importlib.util
+import json
 import pwd
 import os
 import shutil
@@ -44,6 +45,9 @@ class FakeBoard:
         self.profile, self.root = profile, Path(root)
         self.packages, self.units, self.user_units, self.calls = set(), {}, {}, []
         self.volumes = {"@DEFAULT_AUDIO_SOURCE@": 1.0, "@DEFAULT_AUDIO_SINK@": 0.4}
+        #: What the sound card's routes hold, and how many more looks until PipeWire lists them (just after a start).
+        self.routes = dict(self.volumes)
+        self.routes_in = 0
         self.mixer = {}
         self.driver = False
         self.satellite = "0.12.68"
@@ -51,6 +55,20 @@ class FakeBoard:
         self.kernel = "6.18.60+rpt-rpi-v8"
         self.driver_kernel = None
         self.absent = set()
+
+    def graph(self, listed):
+        """`pw-dump`: the default microphone and speaker on one sound card, its routes listed or not yet."""
+        sides = (("source", "Input", 0, "@DEFAULT_AUDIO_SOURCE@"), ("sink", "Output", 1, "@DEFAULT_AUDIO_SINK@"))
+        nodes = [{"id": 50 + device, "type": "PipeWire:Interface:Node", "info": {"props": {
+            "node.name": "alsa_%s" % which, "device.id": 40, "card.profile.device": device}}}
+            for which, _, device, _ in sides]
+        routes = [{"direction": direction, "device": device, "profile": 1,
+                   "props": {"channelVolumes": [self.routes[node] ** 3] * 2}} for _, direction, device, node in sides]
+        return nodes + [
+            {"id": 40, "type": "PipeWire:Interface:Device",
+             "info": {"params": {"Profile": [{"index": 1}], "Route": routes if listed else []}}},
+            {"id": 41, "type": "PipeWire:Interface:Metadata", "props": {"metadata.name": "default"}, "metadata": [
+                {"key": "default.audio.%s" % which, "value": {"name": "alsa_%s" % which}} for which, _, _, _ in sides]}]
 
     def __call__(self, command, user=None, timeout=None):
         self.calls.append((list(command), user.name if user else None))
@@ -91,9 +109,17 @@ class FakeBoard:
             return 0, ""
         if tool == "wpctl":
             if command[1] == "get-volume":
-                return 0, "Volume: %.2f\n" % self.volumes[command[2]]
+                # The card's route where it is known, else the node's own.
+                held = self.volumes if self.routes_in else self.routes
+                return 0, "Volume: %.2f\n" % held[command[2]]
             self.volumes[command[2]] = float(command[3])
+            if not self.routes_in:
+                self.routes[command[2]] = float(command[3])      # before that, the node alone is written
             return 0, ""
+        if tool == "pw-dump":
+            listed = not self.routes_in
+            self.routes_in = max(0, self.routes_in - 1)
+            return 0, json.dumps(self.graph(listed))
         if tool == "amixer":
             if "cget" in command:
                 value = self.mixer.get(command[-1][len("name="):])
@@ -406,6 +432,52 @@ class NewCard(Bench):
         self.fake.volumes["@DEFAULT_AUDIO_SINK@"] = 0.25
         self.set_up()
         self.assertEqual(self.fake.volumes["@DEFAULT_AUDIO_SINK@"], 0.25)
+
+    def test_a_volume_given_just_after_a_start_waits_for_the_sound_card(self):
+        # `wpctl set-volume` before the card's routes are known writes the node alone, and nothing saves that.
+        self.name = "aiy-v1"
+        self.setUp()
+        self.pair()
+        self.fake.routes_in = 4
+        self.set_up()
+        self.assertEqual(self.fake.routes["@DEFAULT_AUDIO_SOURCE@"], 2.0)
+        written = [c for c, _ in self.fake.calls if c[:3] == ["wpctl", "set-volume", "@DEFAULT_AUDIO_SOURCE@"]]
+        self.assertEqual(len(written), 1)
+
+    def test_a_volume_only_the_node_has_is_written_again(self):
+        self.pair()
+        self.set_up()
+        self.fake.routes["@DEFAULT_AUDIO_SOURCE@"] = 1.0             # saved nowhere: the node says 2.0, the card 1.0
+        self.fake.routes_in = 2
+        self.board().apply()
+        self.assertEqual(self.fake.routes["@DEFAULT_AUDIO_SOURCE@"], 2.0)
+
+    def test_a_card_that_appears_for_the_last_write_is_read_back(self):
+        self.pair()
+        self.set_up()
+        self.fake.routes["@DEFAULT_AUDIO_SOURCE@"] = 1.0
+        self.said.clear()
+        with mock.patch.object(board, "LEVEL_TRIES", 3):
+            self.fake.routes_in = 2                              # listed at the third and last look
+            self.board().set_level("source", 2.0)
+        self.assertEqual(self.fake.routes["@DEFAULT_AUDIO_SOURCE@"], 2.0)
+        self.assertEqual([line for line in self.said if "did not reach" in line], [])
+
+    def test_a_volume_that_never_reaches_the_card_is_said(self):
+        self.pair()
+        self.fake.routes_in = 10 ** 6
+        self.set_up()
+        self.assertEqual(self.fake.volumes["@DEFAULT_AUDIO_SOURCE@"], 2.0)          # set where it can be
+        self.assertTrue(any("did not reach its sound card" in line for line in self.said))
+
+    def test_what_a_card_holds_of_a_level(self):
+        graph = self.fake.graph(True)
+        self.assertEqual(board.level_on_card(graph, "source"), (True, 1.0))
+        self.assertEqual(board.level_on_card(self.fake.graph(False), "source"), (True, None))
+        graph[0]["info"]["props"] = {"node.name": "alsa_source"}                    # a virtual source
+        self.assertEqual(board.level_on_card(graph, "source"), (False, None))
+        for junk in (None, {}, [], [1, {"type": "x"}]):
+            self.assertEqual(board.level_on_card(junk, "source"), (True, None))
 
     def test_somebodys_own_devices_yaml_is_kept_and_what_is_missing_is_said(self):
         own = "user: pi\nmark1:\n  enabled: \"true\"\n  buttons: {enabled: false}\n"
