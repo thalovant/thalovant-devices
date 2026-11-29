@@ -8,8 +8,8 @@ thalovant-devices (0.13.3) unstable; urgency=medium
     microphone while the lamp or the face still said muted.  Nothing says
     muted while an opening is tried, and the Mark 1 waits, a second at most,
     for its face to be written before the microphone is opened.
-    An alarm that begins after the hold and before the microphone is open
-    takes the unmute back.
+    An alarm that begins after the hold, before the microphone is open or
+    while it is being opened, takes the unmute back.
   * A node read open after a repair ends "muted" at once, not after the wait
     for one more reading.
   * The satellite gets the news of a mute in the order things happened, and

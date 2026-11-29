@@ -1647,23 +1647,6 @@ class AlarmDuringAHoldTests(Base):
             self.look(mute)
         self.assert_still_muted(mute)
 
-    def test_an_alarm_waits_for_the_command_that_is_opening_but_not_for_ever(self):
-        mute = self.make()
-        done = threading.Event()
-        mute._open_lock.acquire()                                  # a command is under way
-        waiting = threading.Thread(target=lambda: (mute.alarm(), done.set()))
-        waiting.start()
-        self.assertFalse(done.wait(0.1))
-        mute._open_lock.release()
-        self.assertTrue(done.wait(5))
-        mute._open_lock.acquire()                                  # and one that hangs
-        with mock.patch("thalovant_devices.mute.ALARM_WAIT_SECONDS", 0.05):
-            began = time.monotonic()
-            mute.alarm()
-        self.assertLess(time.monotonic() - began, 1.0)
-        self.assertEqual(mute._alarms, 2)
-        mute._open_lock.release()
-
     def test_once_one_microphone_is_open_a_later_alarm_takes_nothing_back(self):
         self.keep.write_text("muted\n")
         self.pw.load("second-unrecorded")
@@ -1683,31 +1666,13 @@ class AlarmDuringAHoldTests(Base):
         self.look(mute)
         self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
 
-    def test_a_command_the_alarm_stopped_waiting_for_is_taken_back_too(self):
+    def test_an_alarm_that_comes_while_a_command_runs_takes_it_back_too(self):
         # Drawn while the last of the commands that open still runs: nothing after it would look.
         service, mute, pressed = self.held_with_an_alarm_at("pw-cli", nth=2)
-        with mock.patch("thalovant_devices.mute.ALARM_WAIT_SECONDS", 0.05), \
-                self.assertLogs("thalovant.devices.mute", level="WARNING") as logged:
+        with self.assertLogs("thalovant.devices.mute", level="WARNING") as logged:
             self.assertTrue(mute.toggle(pressed))
         self.assertEqual((mute.muted, self.pw.all_silent()), (True, True))
         self.assertNotIn("restart of PipeWire", " ".join(logged.output))
-
-    def test_a_command_that_is_opening_for_a_hold_makes_the_alarm_wait(self):
-        service, mute = self.muted_and_drawn()
-        pressed = self.now[0]
-        self.now[0] += 3.0
-        mute._silent_at = self.now[0]
-        waited, announced = [], threading.Event()
-
-        def watch(command):
-            if command[:2] == ["wpctl", "set-mute"] and command[3] == "0" and not waited:
-                threading.Thread(target=lambda: (mute.alarm(), announced.set())).start()
-                waited.append(not announced.wait(0.1))
-
-        self.pw.watch = watch
-        mute.toggle(pressed)
-        self.assertEqual(waited, [True])
-        self.assertTrue(announced.wait(5))
 
     def test_a_knob_report_in_the_frame_that_brings_the_alarm_does_not_open(self):
         self.pw.load("open")
@@ -1730,6 +1695,37 @@ class AlarmDuringAHoldTests(Base):
         self.now[0] += 0.05
         service.tick(state.parse(doc("listening", alarms=alarms), alive=True), self.now[0])
         self.assertEqual((mute.muted, self.pw.opening_writes()), (True, []))
+
+    def test_the_lamp_says_so_before_a_retry_can_be_started(self):
+        service, mute = self.muted_and_drawn()
+        order = []
+        mute.alarm = lambda: order.append("alarm")
+        keep = mute.keep
+        mute.keep = lambda: (order.append("keep"), keep())
+        self.ringing(service)
+        self.assertEqual(order[:2], ["alarm", "keep"])
+
+    def test_a_reading_that_showed_one_open_ends_the_rule_even_if_the_last_one_fails(self):
+        service, mute = self.muted_and_drawn()
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        reads = []
+
+        def watch(command):
+            if command[0] == "pw-dump":
+                reads.append(command)
+                if len(reads) == 2:                    # the card's command has opened; nothing can be read after
+                    self.pw.down = True
+
+        self.pw.watch = watch
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertFalse(mute.toggle(pressed))
+        self.assertIsNone(mute._guard)
+        self.pw.down, self.pw.watch = False, None
+        self.ringing(service)
+        self.look(mute)
+        self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
 
     def test_the_face_says_so_before_it_draws_one(self):
         cfg, _ = config.validate({"mark1": {}})

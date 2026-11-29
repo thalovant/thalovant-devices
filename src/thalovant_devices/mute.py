@@ -55,8 +55,6 @@ PUSH_SECONDS = 8.0
 SETTLE_SECONDS = 0.3
 #: A held button opens the microphone only where muted was shown from this long before the button went down.
 SEEN_SECONDS = 1.0
-#: An alarm about to be drawn waits this long at most for a microphone that is being opened just then.
-ALARM_WAIT_SECONDS = 0.5
 #: While nothing but nodes that cannot be read stands in the way, each look comes twice as late as the one before, up
 #: to this, and such a node is told again only this often.
 IDLE_SECONDS = 8.0
@@ -241,11 +239,11 @@ class MicMute:
         #: "muted" without a break (None while it shows something else).
         self._displayed = False
         self._visible_since: Optional[float] = None
-        #: How often an alarm has said it is taking the lamp (`alarm`), the count a hold's unmute was judged at while
-        #: it is not done, and what keeps the two from passing each other.
+        #: How often an alarm has said it is taking the lamp (`alarm`), and the count a hold's unmute was judged at
+        #: while no microphone has opened for it.
         self._alarms = 0
         self._guard: Optional[int] = None
-        self._open_lock = threading.Lock()
+        self._opened = False
         #: Nodes that were told and did not change while not running: identity -> (what they read, when told).
         self._unread: Dict[Tuple[Any, ...], Tuple[Tuple[Optional[bool], ...], float]] = {}
         #: Seconds from one look to the next, and whether the last push had nothing it could usefully write.
@@ -292,15 +290,10 @@ class MicMute:
         self._displayed = True
 
     def alarm(self) -> None:
-        """A ringing alarm is about to be drawn over the mute: call before drawing it, at every frame. It waits for a
-        command that is opening a microphone just then (`ALARM_WAIT_SECONDS` at most), so that the alarm either comes
-        first, and a held button's unmute is taken back, or comes after the microphone is open."""
-        held = self._open_lock.acquire(timeout=ALARM_WAIT_SECONDS)
-        try:
-            self._alarms += 1
-        finally:
-            if held:
-                self._open_lock.release()
+        """A ringing alarm is about to be drawn over the mute: call before drawing it, and before anything in that
+        frame that could start an unmute, at every frame it rings. Never waits: an unmute asked by a hold looks at
+        this before and after every command that opens a microphone."""
+        self._alarms += 1
 
     # -- what is asked ------------------------------------------------------------------------
 
@@ -527,22 +520,26 @@ class MicMute:
         self._unread = {identity: told for identity, told in self._unread.items() if identity in here}
 
     def _write(self, uid: int, command: List[str], deadline: float, opening: bool) -> None:
-        """Run a command that changes a microphone. One that opens it for a hold is not run once an alarm has taken
-        the lamp since the hold was judged: `_Covered`."""
-        if not opening or self._guard is None:
-            self._tool(uid, command, deadline)
-            return
-        with self._open_lock:
-            if self._alarms != self._guard:
-                raise _Covered
-            self._tool(uid, command, deadline)
-            if self._alarms != self._guard:     # an alarm that stopped waiting for this command
-                raise _Covered
+        """Run a command that changes a microphone. For a hold's unmute, one that opens is not run once an alarm has
+        taken the lamp since the hold was judged, and an alarm that came while it ran counts as well: `_Covered`."""
+        guarded = opening and self._guard is not None
+        if guarded and self._alarms != self._guard:
+            raise _Covered
+        self._tool(uid, command, deadline)
+        if guarded and self._alarms != self._guard:
+            raise _Covered
+
+    def _note_open(self, mics: Optional[List[Mic]]) -> Optional[List[Mic]]:
+        """A reading taken while unmuting: remembers whether any of them showed a microphone open."""
+        if any(mic.reads(False) for mic in mics or []):
+            self._opened = True
+        return mics
 
     def _push(self, muted: bool) -> bool:
         """Make the microphones muted, or not, and say whether a reading shows them so. What `off` says follows the
         readings; while unmuting only the last one counts."""
         self._idle = False
+        self._opened = False
         if not muted:
             self._claim(False)                  # nothing says muted while the microphone is being opened
         deadline = self._clock() + PUSH_SECONDS
@@ -572,6 +569,8 @@ class MicMute:
         for mic in todo:
             self._write(uid, ["wpctl", "set-mute", str(mic.id), "1" if muted else "0"], deadline, not muted)
         again = self._read(uid, deadline)
+        if not muted:
+            self._note_open(again)
         if muted:
             self._claim(self._silent(again))    # open now, or not to be read: no longer said to be muted
         mics = again or mics
@@ -582,6 +581,8 @@ class MicMute:
                 log.debug("%s: telling the node itself", mic.name)
                 self._write(uid, ["pw-cli", "set-param", str(mic.id), "Props", mic.params(muted)], deadline, not muted)
         after = self._read(uid, deadline)       # `pw-cli` can succeed having changed nothing: only a reading tells
+        if not muted:
+            self._note_open(after)
         if after and not all(self._as_asked(mic, muted) for mic in after if mic.identity in written):
             if muted:
                 self._claim(self._silent(after))    # a node read open ends what was said now, not after the wait
@@ -593,8 +594,9 @@ class MicMute:
             silent = self._silent(after)
             self._claim(silent)
             return silent
-        if any(mic.reads(False) for mic in after or []):
-            self._guard = None          # a microphone is open: no alarm from here on has anything to take back
+        self._note_open(after)
+        if self._opened:
+            self._guard = None          # a microphone was open: no alarm from here on has anything to take back
         done = bool(after) and all(self._as_asked(mic, False) for mic in after or [])
         self._claim(bool(after) and all(mic.reads(True) for mic in after or []))
         return done
