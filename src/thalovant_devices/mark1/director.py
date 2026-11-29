@@ -305,6 +305,7 @@ class Director:
         self.mic_muted = False                   # the daemon says; the face shows it
         self.mic_open = False                    # to be muted and not seen so: the face warns of it
         self.shows_mute = False                  # whether the last tick left the face saying muted
+        self.drew = False                        # whether the last tick got as far as drawing the face
         self._ringing = False
         self._spoken = ""                        # the reply the mouth is saying
         self._speak_since = 0.0
@@ -511,7 +512,7 @@ class Director:
     # ------------------------------------------------------------------------------------------
 
     def tick(self, snap: Snapshot, now: float) -> None:
-        self.shows_mute = False                  # until this tick has drawn it
+        self.shows_mute = self.drew = False      # until this tick has drawn it
         self._observe(snap, now)
         self._observe_failures(snap, now)
         news = self.schedule.tick(snap, now, self._local().timestamp())
@@ -542,6 +543,7 @@ class Director:
         self._apply_mouth_level(now)
         self._apply_settings()
         self._animate(snap, now)
+        self.drew = True
         self.shows_mute = self.mic_muted and not self._ringing         # a ringing alarm's amber eyes come first
 
     def _observe_failures(self, snap: Snapshot, now: float) -> None:
@@ -581,9 +583,14 @@ class Director:
         ahead = float(self.cfg.mouth.alarm_ahead_hours) * 3600.0
         return next((i for i in self.schedule.waiting(snap, wall) if i.kind == "alarm" and i.due - wall <= ahead), None)
 
-    def ready(self, now: float) -> bool:
-        """Whether a tick at `now` would draw on the faceplate."""
-        return self._ready(now)
+    def blank(self) -> None:
+        """Take "muted" off a face that the last tick could not draw on (its link set up again, a demonstration, the
+        menu): the red eyes, which `eyes.reset` would only draw again, and the zipped lips."""
+        if self._expressive:
+            self.link.send(protocol.eyes_fade(0))          # at once, not faded out of the red
+        self.link.send(protocol.eyes_color(tuple(self.cfg.eyes.color)))
+        self.link.send("mouth.reset")
+        self._force_redraw = True
 
     def _ready(self, now: float) -> bool:
         return bool(self.link.connected) and self._ready_at is not None and now >= self._ready_at

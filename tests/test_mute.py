@@ -1298,16 +1298,36 @@ class KnobTests(Base):
                 self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
 
     def test_a_face_that_cannot_be_drawn_on_is_blanked_before_the_microphone_opens(self):
+        def reconnecting(service):
+            service.director._ready_at = None                      # its link has just been set up again
+
+        def demonstrating(service):
+            service.director.demo(self.now[0])
+
+        for name, stop in (("reconnecting", reconnecting), ("a demonstration", demonstrating)):
+            with self.subTest(name):
+                service = self.daemon()
+                self.mute.set(True)
+                self.tick(service)
+                stop(service)
+                service.link.drop_pending()
+                queued = []
+                self.pw.watch = lambda command: queued.append([line for _, line, _ in service.link._pending])
+                self.assertTrue(service._command({"cmd": "mute", "value": "off"}, self.now[0])["ok"])
+                eyes = protocol.eyes_color(tuple(service.cfg.eyes.color))
+                self.assertIn(eyes, queued[0])
+                self.assertIn("mouth.reset", queued[0])
+                self.pw.watch = None
+
+    def test_a_line_lost_since_the_last_tick_starts_muted_over(self):
+        self.pw.load("open")
         service = self.daemon()
         self.mute.set(True)
-        self.tick(service)
-        service.director._ready_at = None                          # its link has just been set up again
-        service.link.drop_pending()
-        queued = []
-        self.pw.watch = lambda command: queued.append([line for _, line, _ in service.link._pending])
-        self.assertTrue(service._command({"cmd": "mute", "value": "off"}, self.now[0])["ok"])
-        self.assertIn("eyes.reset", queued[0])
-        self.assertIn("mouth.reset", queued[0])
+        self.rung(service, False)
+        self.pw.calls.clear()
+        service.link.lost += 1                                     # perhaps the very line that showed it
+        self.knob(service)
+        self.assertEqual((self.mute.muted, self.pw.opening_writes()), (True, []))
 
     def test_a_face_that_is_not_drawn_on_does_not_say_muted(self):
         self.pw.load("open")
@@ -1484,6 +1504,24 @@ class OrderTests(Base):
         ticks = iter([mute._silent_at, mute._silent_at + STALE_SECONDS])
         mute._clock = lambda: next(ticks)
         self.assertEqual(mute.shown(), (True, False))
+
+
+@needs_firmware
+class BlankTests(unittest.TestCase):
+    def test_blanking_takes_the_red_off_a_faceplate_of_either_firmware(self):
+        from thalovant_devices.mark1 import director as d
+        from tests.harness import pack
+        for firmware in ("1.4.2", "1.6.0"):
+            with self.subTest(firmware):
+                b = Bench(mark1={"eyes": {"idle_blink": False}})
+                b.director.handle("boot", protocol.Event(protocol.BOOT, firmware), b.t)
+                b.director.mic_muted = True
+                b.advance(8.0, b.snap("listening"))
+                self.assertIn(pack(d.MUTED_RED), b.eye_colours())
+                muted_mouth = b.mouth()
+                b.director.blank()
+                self.assertNotIn(pack(d.MUTED_RED), b.eye_colours())
+                self.assertNotEqual(b.mouth(), muted_mouth)
 
 
 @needs_firmware

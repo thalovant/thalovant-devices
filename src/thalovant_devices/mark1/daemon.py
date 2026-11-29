@@ -129,6 +129,8 @@ class Mark1Service:
         self.mute.opening = self._show_opening
         #: What this tick is drawing from.
         self._frame: Optional[tuple] = None
+        #: `link.lost` as of the last tick.
+        self._lost = 0
         self.director.weather._ask = self.actions.ask_quietly
         self.director.schedule.fetch = self.actions.alarms
         self._socket_path = socket_path
@@ -156,13 +158,11 @@ class Mark1Service:
         self.director.mic_muted = self.director.mic_open = False
         self.mute.drawn(False)
         deadline = time.monotonic() + DRAIN_SECONDS
-        if not self.director.ready(self._frame[1]):
-            # It cannot be drawn on just now (its link was set up again, say), and may still look muted: blanked.
-            self.link.send("eyes.reset")
-            self.link.send("mouth.reset")
         while True:
             lost = self.link.lost
             self.director.tick(*self._frame)
+            if not self.director.drew:
+                self.director.blank()               # it cannot be drawn on just now, and may still look muted
             left = deadline - time.monotonic()
             if not self.link.drain(max(0.0, left)) or self.link.lost == lost or left <= 0:
                 return
@@ -171,6 +171,10 @@ class Mark1Service:
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
+        if self.link.lost != self._lost:
+            # What was on show may not have arrived: "muted" counts again from the redraw.
+            self._lost = self.link.lost
+            self.mute.drawn(False)
         while True:
             try:
                 kind, event = self.events.get_nowait()
