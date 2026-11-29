@@ -1700,10 +1700,11 @@ class AlarmDuringAHoldTests(Base):
         service, mute = self.muted_and_drawn()
         order = []
         mute.alarm = lambda: order.append("alarm")
+        mute.drawn = lambda muted: order.append("not on show")
         keep = mute.keep
         mute.keep = lambda: (order.append("keep"), keep())
         self.ringing(service)
-        self.assertEqual(order[:2], ["alarm", "keep"])
+        self.assertEqual(order[:3], ["not on show", "alarm", "keep"])
 
     def test_a_reading_that_showed_one_open_ends_the_rule_even_if_the_last_one_fails(self):
         service, mute = self.muted_and_drawn()
@@ -1726,6 +1727,27 @@ class AlarmDuringAHoldTests(Base):
         self.ringing(service)
         self.look(mute)
         self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
+
+    def test_a_node_that_read_open_all_along_does_not_end_the_rule(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("second-unrecorded")
+        self.pw.never_ran(DUMMY)                                   # reads open, and nothing records from it
+        service, mute = self.service()
+        self.look(mute)
+        self.drawn(service, mute, looks=3)
+        self.assertEqual(service.mode, indicator.MUTED)
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        self.pw.wpctl_fails = self.pw.deaf = True
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertFalse(mute.toggle(pressed))                 # nothing opened
+        self.assertIsNotNone(mute._guard)
+        self.ringing(service)
+        self.pw.wpctl_fails = self.pw.deaf = False
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            self.look(mute)
+        self.assertEqual((mute.muted, self.pw.hears(RAW)), (True, False))
 
     def test_the_face_says_so_before_it_draws_one(self):
         cfg, _ = config.validate({"mark1": {}})

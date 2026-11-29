@@ -316,7 +316,9 @@ class IndicatorService:
     def tick(self, snap: Snapshot, now: float) -> None:
         if self.mute is not None:
             if self.cfg.extras and snap.alarm_ringing is not None and not snap.alarm_paused:
-                self.mute.alarm()   # first: `keep` may start another try at an unmute, and the alarm counts against it
+                # First: a hold judged from here on finds nothing on show, and a try that `keep` starts counts it.
+                self.mute.drawn(False)
+                self.mute.alarm()
             self.mute.keep()
         muted, mic_open = self.mute.shown() if self.mute is not None else (False, False)
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,

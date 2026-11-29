@@ -244,6 +244,7 @@ class MicMute:
         self._alarms = 0
         self._guard: Optional[int] = None
         self._opened = False
+        self._was_open: set = set()
         #: Nodes that were told and did not change while not running: identity -> (what they read, when told).
         self._unread: Dict[Tuple[Any, ...], Tuple[Tuple[Optional[bool], ...], float]] = {}
         #: Seconds from one look to the next, and whether the last push had nothing it could usefully write.
@@ -530,8 +531,9 @@ class MicMute:
             raise _Covered
 
     def _note_open(self, mics: Optional[List[Mic]]) -> Optional[List[Mic]]:
-        """A reading taken while unmuting: remembers whether any of them showed a microphone open."""
-        if any(mic.reads(False) for mic in mics or []):
+        """A reading taken while unmuting: remembers whether it showed a microphone open that the first reading of
+        this push did not (one that nothing records from can read open all along, and shows nothing)."""
+        if any(mic.reads(False) and mic.identity not in self._was_open for mic in mics or []):
             self._opened = True
         return mics
 
@@ -548,6 +550,7 @@ class MicMute:
             self._claim(False)
             return False
         mics = self._read(uid, deadline)
+        self._was_open = {mic.identity for mic in mics or [] if mic.reads(False)}
         if muted:
             silent = self._silent(mics)
             if self._held and mics and not silent:
