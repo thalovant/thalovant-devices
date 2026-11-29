@@ -452,6 +452,17 @@ class NewCard(Bench):
         self.board().apply()
         self.assertEqual(self.fake.routes["@DEFAULT_AUDIO_SOURCE@"], 2.0)
 
+    def test_a_card_that_appears_for_the_last_write_is_read_back(self):
+        self.pair()
+        self.set_up()
+        self.fake.routes["@DEFAULT_AUDIO_SOURCE@"] = 1.0
+        self.said.clear()
+        with mock.patch.object(board, "LEVEL_TRIES", 3):
+            self.fake.routes_in = 2                              # listed at the third and last look
+            self.board().set_level("source", 2.0)
+        self.assertEqual(self.fake.routes["@DEFAULT_AUDIO_SOURCE@"], 2.0)
+        self.assertEqual([line for line in self.said if "did not reach" in line], [])
+
     def test_a_volume_that_never_reaches_the_card_is_said(self):
         self.pair()
         self.fake.routes_in = 10 ** 6

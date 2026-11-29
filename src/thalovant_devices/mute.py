@@ -314,7 +314,10 @@ class MicMute:
         for mic in mics:
             if not (muted and mic.reads(True) and mic.route_mute is not False):
                 self._tool(uid, ["wpctl", "set-mute", str(mic.id), "1" if muted else "0"], deadline)
-        mics = self._read(uid, deadline) or mics
+        again = self._read(uid, deadline)
+        if muted:
+            self._note(again)                   # open now, or not to be read: no longer said to be muted
+        mics = again or mics
         # Then any node the card did not reach: `set-mute` says nothing to it when the card has not changed.
         told = [mic for mic in mics if not (muted and mic.reads(True))]
         for mic in told:

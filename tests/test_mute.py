@@ -136,6 +136,32 @@ class MuteTests(Base):
         self.assertEqual([s for s in seen[1:] if s[1] and not s[2]], [])
         self.assertEqual((mute.off, self.pw.all_silent()), (True, True))
 
+    def test_the_reading_after_wpctl_ends_the_claim_if_it_finds_a_node_open_or_fails(self):
+        # Every node reads muted but one card is not, so `wpctl` is run: what is said follows the reading after it.
+        for what in ("open", "unreadable"):
+            self.pw = PipeWire("muted")
+            self.keep.write_text("muted\n")
+            self.pw.route(self.pw.node(RAW))["mute"] = False
+            mute = self.make()
+            seen = []
+
+            def after(command):
+                seen.append((command[0], mute.off))
+                if command[0] == "wpctl":
+                    if what == "open":
+                        self.pw.tell_node(RAW, mute=False, soft=False)    # the node was made anew meanwhile
+                    else:
+                        self.pw.down = True
+                elif len(seen) == 3:
+                    self.pw.down = False
+
+            self.pw.watch = after
+            self.again(mute)
+            self.assertEqual([tool for tool, _ in seen[:3]], ["pw-dump", "wpctl", "pw-dump"], what)
+            self.assertEqual(seen[1][1], True, what)                      # read muted, and nothing since says otherwise
+            self.assertEqual(seen[3][1], False, (what, seen))
+            self.assertEqual((mute.off, self.pw.all_silent()), (True, True), what)
+
     def test_it_outlives_a_restart_of_the_daemon_and_is_claimed_only_once_seen(self):
         self.make().set(True)
         self.pw.load("open")                                       # the board started again, and nothing was restored

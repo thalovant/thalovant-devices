@@ -510,13 +510,15 @@ class Board:
             if have is None or abs(have - want) >= 0.005:
                 self.must(command, self.user)
             return
-        for _ in range(LEVEL_TRIES):
+        for attempt in range(LEVEL_TRIES + 1):
             have = self.volume(which)
             card, kept = self.card_level(which)
             known = not card or kept is not None
             if (known and have is not None and abs(have - want) < 0.005
                     and (kept is None or abs(kept - want) < 0.005)):
                 return
+            if attempt == LEVEL_TRIES:
+                break                            # the last write has been read back
             if known:
                 self.must(command, self.user)
             self.sleep(1.0)
