@@ -157,6 +157,10 @@ Besides the states:
   across restarts (not when set at night: the faceplate is then showing the dimmed level, and a click there must not
   become the daytime brightness). `wifi_command` and `factory_reset_command` run as a transient systemd unit, so that
   they are not confined by this daemon's read-only filesystem. Each of these can be switched off.
+  These menu choices act only when the faceplate is on a serial port of this computer (`/dev/serial*`, `ttyAMA*`,
+  `ttyS*`, `ttyUSB*`, `ttyACM*`): over `socket://` or a pseudo-terminal they answer NOT ALLOWED. The faceplate is
+  believed about them, so keep its serial port and the Pi's GPIO (the `dialout` and `gpio` groups) to accounts you
+  would let reboot the Pi.
 * **When the faceplate resets** (a brown-out, a loose cable), it has forgotten everything. The daemon notices its
   boot banner and draws the scene again; a faceplate that stops answering for good can be reset through its reset
   line (`mark1.reset_gpio: 4`).

@@ -100,7 +100,10 @@ def real_run(command: List[str], user: Optional[User] = None, timeout: float = 6
         else:
             env.update(session)
     try:
-        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env)
+        # Nothing run here reads from the person at the keyboard. A command run as another account also gets a session of
+        # its own, so that account's programs have no way to the administrator's terminal.
+        done = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=timeout, env=env,
+                              stdin=subprocess.DEVNULL, start_new_session=user is not None)
     except (OSError, subprocess.TimeoutExpired) as error:
         return 127, str(error)
     return done.returncode, (done.stdout if done.returncode == 0 else done.stdout + done.stderr)

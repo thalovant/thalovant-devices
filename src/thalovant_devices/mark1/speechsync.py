@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from ..files import read_regular
 from . import visemes
 
 log = logging.getLogger("thalovant.devices.mark1.speechsync")
@@ -120,8 +121,10 @@ class SpeechSync:
             self._doc, self._starts = {}, []
             return
         try:
-            doc = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError, UnicodeError):
+            # A number of many digits is read as a float: as an integer it can be too large to compute with.
+            doc = json.loads(read_regular(self.path, MAX_BYTES).decode("utf-8"),
+                             parse_int=lambda digits: int(digits) if len(digits) < 16 else float(digits))
+        except (OSError, ValueError, UnicodeError, RecursionError, MemoryError):
             return                        # half-written: keep the last good one
         frames = doc.get("frames") if isinstance(doc, dict) else None
         if not isinstance(frames, list):

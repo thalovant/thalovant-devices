@@ -3,13 +3,23 @@ thalovant-devices (0.13.1) unstable; urgency=medium
   * Licensed under the Apache License 2.0; the kernel drivers and the faceplate
     firmware's libraries keep their own licences.  A release now carries the
     source of its faceplate firmware.
-  * Mark 1: from the old software's settings files the daemon now takes only a
-    device path or a plain socket:// address as the serial port.  The daemon
-    runs as root, some of those files are the satellite account's own, and
-    other pyserial addresses can write files.
+  * Security: the daemons run as root, and the satellite account writes some
+    of what they read.  From the old software's files in its home the faceplate
+    port is now only a serial port of this computer (a socket:// address or
+    another path goes in devices.yaml), and an LED's GPIO pin is not taken at
+    all: set led.gpio.  Before this the account could pose as the faceplate and
+    have the daemon reboot the Pi or open ssh, or have it write over files.
+  * Security: the faceplate menu's reboot, shutdown, ssh, wifi and factory
+    reset act only when the port opened is a serial port of this computer.
+  * Security: files an account can write are read only when they are regular
+    files, within a size limit, looked at and opened as one (a link to a device
+    could reboot the Pi); the satellite's answers are bounded; nothing in the
+    old settings files can stop a daemon.  net-keeper reads state files the
+    same way, and the board tool gives what it runs no terminal.
   * deploy/install.sh downloads a release without a GitHub login.
+  * The firmware's source archive builds the Arduino core it carries.
 
- -- Thalovant <hello@thalovant.com>  Sat, 28 Nov 2026 18:30:00 -0500
+ -- Thalovant <hello@thalovant.com>  Sat, 28 Nov 2026 19:30:00 -0500
 
 thalovant-devices (0.13.0) unstable; urgency=medium
 

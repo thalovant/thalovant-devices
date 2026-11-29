@@ -119,7 +119,7 @@ class MicMute:
             return []
         try:
             graph = json.loads(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return []
         found = []
         for item in graph if isinstance(graph, list) else []:

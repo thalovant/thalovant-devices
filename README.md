@@ -84,8 +84,11 @@ The satellite itself is documented at [docs.thalovant.com](https://docs.thalovan
 ```bash
 python -m pip install pytest pyserial pyyaml gpiozero ovos-virtual-mark1
 python -m pytest tests -q
-make deb                        # needs debhelper, dh-python, pybuild-plugin-pyproject
+make deb                        # on Debian: the packages below
 ```
+
+`make deb` needs `build-essential`, `debhelper`, `dh-python`, `pybuild-plugin-pyproject`, `python3-all` and
+`python3-setuptools`.
 
 The faceplate tests need Python 3.10 or newer: they run against
 [ovos-virtual-mark1](https://github.com/OscillateLabsLLC/ovos-virtual-mark1), a port of the Mark 1 firmware, and assert

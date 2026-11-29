@@ -115,7 +115,7 @@ class Bench:
         self.saved: List[int] = []
         self.director = Director(self.cfg, self.link, self.actions, now=lambda: self.t, local_time=lambda: self.local,
                                  rng=random.Random(seed), sync=sync, system=self.system,
-                                 save_level=self.saved.append)
+                                 save_level=self.saved.append, trusted=lambda: True)
         self.serial = 0
         self.last_snap: Optional[state.Snapshot] = None
         self.director.handle("connect", protocol.Event("connect"), self.t)

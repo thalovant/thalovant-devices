@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from .files import read_regular
+
 log = logging.getLogger("thalovant.devices.state")
 
 FILE_NAME = "voice-state.json"
@@ -288,7 +290,7 @@ class StateReader:
         if not statmod.S_ISREG(info.st_mode) or info.st_size <= 0 or info.st_size > MAX_BYTES:
             return None
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(read_regular(path, MAX_BYTES).decode("utf-8"))     # looked at again, as it is opened
         except (OSError, ValueError, UnicodeError, RecursionError, MemoryError):
             return None
         return data if isinstance(data, dict) else None

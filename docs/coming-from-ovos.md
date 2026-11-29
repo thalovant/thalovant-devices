@@ -10,13 +10,29 @@ so do nothing there. Their settings files are read as the starting point.
 | --- | --- | --- |
 | `ovos-phal-plugin-aiy-v2` | `color`, `pulse`, `wakeword_only` | `aiy.color`, `aiy.pulse`, `aiy.wakeword_only` |
 | | `button_event: mycroft.mic.listen` / `mycroft.stop` | `aiy.button: listen` / `stop` (the new default, `action`, is the satellite's big button) |
-| `ovos-phal-plugin-ww-led` | `gpio_pin`, `pulse`, `wakeword_only` | `led.gpio`, `led.pulse`, `led.wakeword_only` |
-| `ovos-PHAL-plugin-mk1` | `port`, `rate` (in `mycroft.conf`) | `mark1.port`, `mark1.rate` |
+| `ovos-phal-plugin-ww-led` | `pulse`, `wakeword_only` | `led.pulse`, `led.wakeword_only` |
+| | `gpio_pin` | not read: set `led.gpio` in `devices.yaml` |
+| `ovos-PHAL-plugin-mk1` | `port`, `rate` (in `mycroft.conf` or `ovos.conf`) | `mark1.port`, `mark1.rate` ([limits](#what-those-files-may-choose)) |
 
 When `user:` is set in `devices.yaml` to the account that has those files, they are read and `devices.yaml` overrides them.
-From those files the faceplate's port is taken only when it is a device (`/dev/...`) or a plain `socket://host:port`
-address; set anything else as `mark1.port` in `devices.yaml`.
-What is different, read from the plugins' code:
+
+## What those files may choose
+
+The daemons run as root, and the files in the account's home are the account's to write. So:
+
+* **The faceplate's port** is taken from them only when it is a serial port of this computer: `/dev/serial0`,
+  `/dev/serial1`, `/dev/ttyAMA*`, `/dev/ttyS*`, `/dev/ttyUSB*`, `/dev/ttyACM*`, or a name under `/dev/serial/by-id/`
+  or `/dev/serial/by-path/`. Anything else, such as a `socket://` address, goes in `devices.yaml` as `mark1.port`.
+  `/etc/mycroft/mycroft.conf` may name any port while it and its folder belong to root and nobody else can write them.
+* **An LED's pin** is not taken from them: set `led.gpio` in `devices.yaml`.
+* A file that is not a regular file, or larger than 256 KiB, is not read.
+
+Wherever the port comes from, the faceplate menu's reboot, shutdown, SSH, wifi and factory reset act only when the
+port that was opened is one of the serial ports above.
+
+## What is different
+
+Read from the plugins' code:
 
 * **When the lamp is on.** Both plugins' READMEs say the LED is on from the wake word until the audio output ends. Their
   code turns it off at the end of *recording* (`record_end`), which comes before the assistant thinks or speaks, so in

@@ -69,4 +69,4 @@ empty.
 
 ## Flash
 
-Read [the Mark 1 notes](../../docs/mark1.md) first: back the chip up, and write the new image alone.
+Read [the Mark 1 notes](https://github.com/thalovant/thalovant-devices/blob/main/docs/mark1.md) first: back the chip up, and write the new image alone.
