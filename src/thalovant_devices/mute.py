@@ -413,6 +413,7 @@ class MicMute:
     def _take_back(self) -> bool:
         """An alarm took the lamp before a hold's unmute was done: muted again, and left so. The lock is held."""
         log.warning("an alarm began before the microphone was open: it stays muted")
+        self._held = None                       # not a mute that was lost: nothing to warn of
         return self._choose(True)
 
     def _instance(self) -> Any:
@@ -535,6 +536,8 @@ class MicMute:
             if self._alarms != self._guard:
                 raise _Covered
             self._tool(uid, command, deadline)
+            if self._alarms != self._guard:     # an alarm that stopped waiting for this command
+                raise _Covered
 
     def _push(self, muted: bool) -> bool:
         """Make the microphones muted, or not, and say whether a reading shows them so. What `off` says follows the
@@ -590,6 +593,8 @@ class MicMute:
             silent = self._silent(after)
             self._claim(silent)
             return silent
+        if any(mic.reads(False) for mic in after or []):
+            self._guard = None          # a microphone is open: no alarm from here on has anything to take back
         done = bool(after) and all(self._as_asked(mic, False) for mic in after or [])
         self._claim(bool(after) and all(mic.reads(True) for mic in after or []))
         return done

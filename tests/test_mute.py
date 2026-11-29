@@ -1664,6 +1664,73 @@ class AlarmDuringAHoldTests(Base):
         self.assertEqual(mute._alarms, 2)
         mute._open_lock.release()
 
+    def test_once_one_microphone_is_open_a_later_alarm_takes_nothing_back(self):
+        self.keep.write_text("muted\n")
+        self.pw.load("second-unrecorded")
+        service, mute = self.service()
+        self.look(mute)
+        self.pw.never_ran(DUMMY)                                   # keeps reading muted, whatever it is told
+        self.drawn(service, mute, looks=3)
+        self.assertEqual(service.mode, indicator.MUTED)
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        with self.assertLogs("thalovant.devices.mute", level="ERROR"):
+            self.assertFalse(mute.toggle(pressed))                 # not every node reads open: tried again
+        self.assertTrue(self.pw.hears(RAW))
+        self.now[0] += 3600.0
+        self.ringing(service)
+        self.look(mute)
+        self.assertEqual((mute.muted, self.pw.hears(RAW)), (False, True))
+
+    def test_a_command_the_alarm_stopped_waiting_for_is_taken_back_too(self):
+        # Drawn while the last of the commands that open still runs: nothing after it would look.
+        service, mute, pressed = self.held_with_an_alarm_at("pw-cli", nth=2)
+        with mock.patch("thalovant_devices.mute.ALARM_WAIT_SECONDS", 0.05), \
+                self.assertLogs("thalovant.devices.mute", level="WARNING") as logged:
+            self.assertTrue(mute.toggle(pressed))
+        self.assertEqual((mute.muted, self.pw.all_silent()), (True, True))
+        self.assertNotIn("restart of PipeWire", " ".join(logged.output))
+
+    def test_a_command_that_is_opening_for_a_hold_makes_the_alarm_wait(self):
+        service, mute = self.muted_and_drawn()
+        pressed = self.now[0]
+        self.now[0] += 3.0
+        mute._silent_at = self.now[0]
+        waited, announced = [], threading.Event()
+
+        def watch(command):
+            if command[:2] == ["wpctl", "set-mute"] and command[3] == "0" and not waited:
+                threading.Thread(target=lambda: (mute.alarm(), announced.set())).start()
+                waited.append(not announced.wait(0.1))
+
+        self.pw.watch = watch
+        mute.toggle(pressed)
+        self.assertEqual(waited, [True])
+        self.assertTrue(announced.wait(5))
+
+    def test_a_knob_report_in_the_frame_that_brings_the_alarm_does_not_open(self):
+        self.pw.load("open")
+        cfg, _ = config.validate({"mark1": {}})
+        mute = self.make()
+        service = Mark1Service(cfg.mark1, Path("/nowhere/s"), Path("/nowhere/c"), socket_path=None,
+                               level_path=self.keep.with_name("level"), mute=mute)
+        self.addCleanup(service.actions.close)
+        service.link._connected.set()
+        service.director._ready_at = 0.0
+        mute.set(True)
+        for _ in range(4):
+            self.look(mute, 2.0)
+            service.tick(state.parse(doc("listening"), alive=True), self.now[0])
+        self.assertTrue(service.director.shows_mute)
+        self.pw.calls.clear()
+        alarms = {"ringing": {"kind": "alarm", "id": "a", "label": "", "due": 1, "repeat": None, "state": "ringing"},
+                  "next": None, "paused": False}
+        service.events.put((protocol.MUTE, protocol.Event(protocol.MUTE, at=self.now[0])))
+        self.now[0] += 0.05
+        service.tick(state.parse(doc("listening", alarms=alarms), alive=True), self.now[0])
+        self.assertEqual((mute.muted, self.pw.opening_writes()), (True, []))
+
     def test_the_face_says_so_before_it_draws_one(self):
         cfg, _ = config.validate({"mark1": {}})
         mute = self.make()

@@ -172,6 +172,10 @@ class Mark1Service:
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
+        if self.director.rings(snap):
+            # Before anything this tick does: an unmute asked in it may draw this frame, alarm and all.
+            self.mute.drawn(False)
+            self.mute.alarm()
         if self.link.lost != self._lost:
             # What was on show may not have arrived: "muted" counts again from the redraw.
             self._lost = self.link.lost
@@ -199,8 +203,6 @@ class Mark1Service:
                 reply.put({"ok": False, "error": "%s: %s" % (type(error).__name__, error)})
         self.mute.keep()
         self.director.mic_muted, self.director.mic_open = self.mute.shown()
-        if self.director.rings(snap):
-            self.mute.alarm()                       # before it is drawn: it stops a hold from opening
         self.director.tick(snap, now)
         self.mute.drawn(self.director.shows_mute)
 
