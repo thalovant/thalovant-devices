@@ -10,7 +10,10 @@ thalovant-devices (0.13.3) unstable; urgency=medium
     for its face to be written before the microphone is opened.
   * A node read open after a repair ends "muted" at once, not after the wait
     for one more reading.
-  * The satellite gets the news of a mute in the order things happened.
+  * The satellite gets the news of a mute in the order things happened, and
+    still hears that the microphone is on when a new mute does not take.
+  * Mark 1: a face that cannot be drawn on is blanked, and a line lost on the
+    way is drawn again, before the microphone is opened.
   * "mark1 status" never says both "muted" and "may be open".
 
  -- Thalovant <hello@thalovant.com>  Sun, 29 Nov 2026 09:01:51 -0500

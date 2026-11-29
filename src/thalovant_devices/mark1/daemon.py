@@ -154,8 +154,20 @@ class Mark1Service:
         if self._frame is None:
             return
         self.director.mic_muted = self.director.mic_open = False
-        self.director.tick(*self._frame)
-        self.link.drain(DRAIN_SECONDS)
+        self.mute.drawn(False)
+        deadline = time.monotonic() + DRAIN_SECONDS
+        if not self.director.ready(self._frame[1]):
+            # It cannot be drawn on just now (its link was set up again, say), and may still look muted: blanked.
+            self.link.send("eyes.reset")
+            self.link.send("mouth.reset")
+        while True:
+            lost = self.link.lost
+            self.director.tick(*self._frame)
+            left = deadline - time.monotonic()
+            if not self.link.drain(max(0.0, left)) or self.link.lost == lost or left <= 0:
+                return
+            # A line was lost on the way, perhaps the one that ends "muted": drawn again before the microphone opens.
+            self.director.handle("redraw", protocol.Event("redraw"), self._frame[1])
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
@@ -183,8 +195,7 @@ class Mark1Service:
         self.mute.keep()
         self.director.mic_muted, self.director.mic_open = self.mute.shown()
         self.director.tick(snap, now)
-        if not self.director.shows_mute:
-            self.mute.covered()
+        self.mute.drawn(self.director.shows_mute)
 
     def interval(self) -> float:
         return SPEAKING_TICK_SECONDS if self.director.speaking else TICK_SECONDS

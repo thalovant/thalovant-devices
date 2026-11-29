@@ -167,7 +167,7 @@ class Mute:
     def shown(self):
         return self.off, self.unsure
 
-    def covered(self):
+    def drawn(self, muted):
         pass
 
     def keep(self):

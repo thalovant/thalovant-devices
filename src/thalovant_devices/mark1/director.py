@@ -581,6 +581,10 @@ class Director:
         ahead = float(self.cfg.mouth.alarm_ahead_hours) * 3600.0
         return next((i for i in self.schedule.waiting(snap, wall) if i.kind == "alarm" and i.due - wall <= ahead), None)
 
+    def ready(self, now: float) -> bool:
+        """Whether a tick at `now` would draw on the faceplate."""
+        return self._ready(now)
+
     def _ready(self, now: float) -> bool:
         return bool(self.link.connected) and self._ready_at is not None and now >= self._ready_at
 

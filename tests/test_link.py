@@ -82,6 +82,25 @@ class LinkTests(unittest.TestCase):
             gate.set()
             link.stop()
 
+    def test_a_probe_holds_the_queue_up_too(self):
+        gate, probing = threading.Event(), threading.Event()
+        link, events, sleeps = make(FakePort)
+
+        def probe(port):
+            probing.set()
+            gate.wait(5)
+
+        link._probe = probe
+        link.start()
+        try:
+            self.assertTrue(probing.wait(5))
+            self.assertFalse(link.drain(0.1))
+            gate.set()
+            self.assertTrue(link.drain(5))
+        finally:
+            gate.set()
+            link.stop()
+
     def test_lines_are_written_in_order_with_a_pause_after_each(self):
         port = FakePort()
         link, events, sleeps = make(lambda: port)
@@ -330,6 +349,7 @@ class FastLinkTests(unittest.TestCase):
         link.send("eyes.color=7")
         self.assertTrue(wait_for(lambda: link.fallbacks == 1 and link.fast, 4.0), face.heard)
         self.assertIn("connect", [kind for kind, _ in drain(events)])
+        self.assertGreaterEqual(link.lost, 1)
         link.send("eyes.color=8")
         self.assertTrue(wait_for(lambda: "eyes.color=8" in face.heard))
 
@@ -373,6 +393,7 @@ class FastLinkTests(unittest.TestCase):
         link.send("eyes.color=3")
         self.assertTrue(wait_for(lambda: "redraw" in [kind for kind, _ in list(events.queue)], 4.0))
         self.assertEqual((link.fast, link.fallbacks), (True, 0))
+        self.assertEqual(link.lost, 1)                           # counted, for whoever waits for it to be shown
 
     def test_a_late_answer_is_not_taken_for_the_next_commands(self):
         face, link, _ = self.fast()

@@ -88,7 +88,7 @@ class FaceplateLink:
         self._lock = threading.Lock()
         self._cv = threading.Condition(self._lock)
         self._pending: List[Tuple[Optional[str], str, float]] = []   # (key, line, extra settle)
-        self._writing = False                        # a line taken from the queue is not on the faceplate yet
+        self._writing = False                        # the writer is at work: not everything is on the faceplate
         self._stop = threading.Event()
         self._connected = threading.Event()
         self._parser = protocol.LineParser()
@@ -112,6 +112,8 @@ class FaceplateLink:
         #: Commands sent again because no right answer came, and falls back to 9600.
         self.resends = 0
         self.fallbacks = 0
+        #: Goes up whenever lines that were sent may not have reached the faceplate: its picture is to be said again.
+        self.lost = 0
         self._acks: "queue.Queue[int]" = queue.Queue()
         self._heard = threading.Event()              # any line at all
         self._want_probe = False
@@ -214,7 +216,7 @@ class FaceplateLink:
                 if not probe:
                     self._want_fast = False
                 item = None if probe or upgrade else self._pending.pop(0)
-                self._writing = item is not None
+                self._writing = True                    # a probe or a change of speed holds the queue up too
             port = self._port
             if port is None:
                 self._writing = False
@@ -303,7 +305,7 @@ class FaceplateLink:
                     log.info("the faceplate is on the fast line (%d baud)", protocol.FAST_BAUD)
                     if self._redraw_when_fast:
                         self._redraw_when_fast = False
-                        self.events.put(("redraw", protocol.Event("redraw")))
+                        self._say_again()
                     return
             # It may have moved without us hearing: find it again.
             self._fast_not_before = self._mono() + UPGRADE_RETRY
@@ -313,6 +315,10 @@ class FaceplateLink:
         self._fast_not_before = self._mono() + UPGRADE_RETRY
         self._redraw_when_fast = True
 
+    def _say_again(self) -> None:
+        self.lost += 1
+        self.events.put(("redraw", protocol.Event("redraw")))
+
     def _write_answered(self, port: Any, line: str) -> None:
         if self._answered(port, line):
             return
@@ -321,13 +327,14 @@ class FaceplateLink:
             # The first try's answer may still be on its way: it must not be taken for the next command's.
             self._stop.wait(CLEAR_SECONDS)
         elif self._answered(port, "system.ping"):
-            self.events.put(("redraw", protocol.Event("redraw")))        # that command is lost: say it all again
+            self._say_again()                                            # that command is lost
         else:
             self._fall_back(port)
 
     def _fall_back(self, port: Any) -> None:
         """The fast line has gone quiet: back to the usual rate, and draw everything again."""
         self.fallbacks += 1
+        self.lost += 1
         now = self._mono()
         if self._fell_at is not None and now - self._fell_at < FLAPPING_SECONDS:
             self._fast_not_before = now + FLAPPING_SECONDS        # twice in a short while: leave it be for a time
