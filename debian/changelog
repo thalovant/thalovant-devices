@@ -1,3 +1,18 @@
+thalovant-devices (0.13.4) unstable; urgency=medium
+
+  * A microphone muted from the dashboard is shown as the board's own mute
+    is: the AIY lamp and a plain LED solid, the Mark 1's red eyes and zipped
+    lips (thalovant-voice 0.13.4 or newer says it).  A press starts no turn.
+  * One three-second hold of the button or knob turns it on, only where
+    "muted" was on show from before the press; with the board's own mute
+    standing too, the same hold turns both on.
+  * What is reported of the board's own microphone lifts no mute from the
+    dashboard: only a hold, or "mark1 mute off", does.  A lift names the
+    mute that was on show, and an alarm that begins before it is sent stops
+    it.
+
+ -- Thalovant <hello@thalovant.com>  Mon, 30 Nov 2026 18:00:00 -0500
+
 thalovant-devices (0.13.3) unstable; urgency=medium
 
   * Security: a button or knob held while a ringing alarm had the lamp or the

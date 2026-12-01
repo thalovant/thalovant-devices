@@ -24,6 +24,12 @@ While a mute is wanted nothing but "muted" is ever written: a repair never opens
 the button is down (a look repairs a mute, a slow first mute takes), so what is shown when the hold fires is not what
 was asked about: unless muted has been shown without a break since before the button went down, a hold mutes.
 
+**A mute from the dashboard** is the satellite's own (it hears silence; the board's nodes are not touched) and is said
+in its state file (`mic.remote`). It is shown as the board's own mute is, and lifted by the same hold under the same
+rule: only where muted was on show, and the dashboard's mute with it, from before the button went down. The satellite
+is asked once, there and then; nothing is lifted by a report, at a start, or later. A hold that sees only the board's
+own mute lifts that one and leaves the dashboard's.
+
 A node nothing has recorded from since it was made goes on publishing the flags it was made with, whatever it has been
 told. One that something is linked to reads as possibly open until it runs. One that nothing is linked to is not being
 heard: told all the same, it does not by itself keep "muted" from being shown while another microphone reads muted,
@@ -66,6 +72,9 @@ TELL_TRIES = 6
 #: A reading older than this says nothing any more: a look that takes longer than the rest of this (a PipeWire that
 #: hangs, a board too loaded to answer) ends what was said.
 STALE_SECONDS = 6.0
+#: How long nothing is said of a dashboard mute after a hand asked to lift it: longer than the call may wait (5 s) and
+#: then take, tried twice (3 s each). Unanswered by then, it still stands and is shown again.
+LIFT_SECONDS = 12.0
 #: Where the daemons keep it (their systemd StateDirectory).
 KEEP_DIR = "/var/lib/thalovant-devices"
 #: The capture nodes that are the board's microphones: PipeWire names ALSA capture nodes like this, and a source
@@ -214,14 +223,27 @@ class MicMute:
     def __init__(self, owner: Callable[[], Optional[int]], keep: Path, *,
                  tell: Optional[Callable[[bool, Callable[[], None]], None]] = None,
                  satellite: Optional[Callable[[], Any]] = None, run: Callable[..., Any] = subprocess.run,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep) -> None:
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], None] = time.sleep,
+                 lift: Optional[Callable[..., None]] = None) -> None:
         """`owner` says which account's PipeWire it is (a uid, or None when that is not known yet). `tell` takes the
         news to the satellite and calls its second argument once the satellite has answered. `satellite` says which run
-        of the satellite there is to tell (`satellite_instance`), or None when there is none."""
+        of the satellite there is to tell (`satellite_instance`), or None when there is none. `lift` asks the satellite to
+        turn on a microphone muted from the dashboard (`Actions.lift_mic`)."""
         self.owner = owner
         self.keep_file = Path(keep)
         self.tell = tell
         self.satellite = satellite
+        self.lift = lift
+        #: The dashboard muted the microphone (`remote`), since when this daemon has seen it so without a break, and
+        #: until when nothing is said of it because it is being lifted.
+        self.remote_muted = False
+        #: (since when, which mute): one value, since another thread reads both.
+        self._standing: Optional[Tuple[float, str]] = None
+        self._lifting_until = float("-inf")
+        #: How many lifts have been asked: only the latest one's answer counts.
+        self._lifts = 0
+        #: A push that opens the board's own microphone is under way.
+        self._opening_now = False
         #: Called when an unmute begins, before anything that could let sound through: a display that is only drawn
         #: between two calls (the faceplate's) takes its "muted" down here.
         self.opening: Optional[Callable[[], None]] = None
@@ -277,9 +299,29 @@ class MicMute:
         return self.shown()[1]
 
     def shown(self) -> Tuple[bool, bool]:
-        """(`off`, `unsure`) from one look: never both, whatever another thread finds in between."""
+        """(muted, `unsure`) from one look: never both, whatever another thread finds in between. Muted is `off`, or a
+        mute from the dashboard; a board mute that is wanted and not seen is warned of whatever the dashboard did."""
         off = self.off
-        return off, self.muted and not self._fresh and not off
+        unsure = self.muted and not self._fresh and not off
+        if unsure:
+            return False, True
+        return off or (self.remote_muted and not self._opening_now and self._clock() >= self._lifting_until), False
+
+    def remote(self, muted: bool, ident: str = "") -> None:
+        """Whether the satellite says the dashboard muted it, and which mute that is: said at every frame, before
+        anything that judges a hold. Another mute is a new one, seen from now."""
+        if not muted:
+            self._standing = None
+            self._lifting_until = float("-inf")
+        elif self._standing is None or self._standing[1] != ident:
+            self._standing = (self._clock(), ident)
+            self._lifting_until = float("-inf")
+        self.remote_muted = bool(muted)
+
+    @property
+    def lifting(self) -> bool:
+        """A dashboard mute has just been asked to be lifted, and nothing has been heard of it."""
+        return self._clock() < self._lifting_until
 
     def drawn(self, muted: bool) -> None:
         """What the lamp or the face shows, said at every frame: False before it draws something else (a ringing alarm
@@ -303,21 +345,72 @@ class MicMute:
         clock as this object's, and now if not said. It opens the microphone only where muted has been shown, without a
         break, from `SEEN_SECONDS` before that: what they saw when they pressed. Anything else, a warning that turned
         into "muted" while the button was down and an alarm that covered it too, is muted. So is it where an alarm
-        takes the lamp after this and before the microphone is open. Returns as `set`."""
+        takes the lamp after this and before the microphone is open. Returns as `set`.
+
+        With a mute from the dashboard standing, the same hold turns that on too, where it was on show from before
+        the press as well; where the board's own microphone is not muted, that is all it does."""
         latest = (self._clock() if pressed is None else pressed) - SEEN_SECONDS
         with self._lock:                    # decided and done in one: nothing is chosen on what was true before a wait
             alarms = self._alarms           # before looking: one that comes from here on counts against opening
-            shown, since = self.off, self._silent_since
-            seen = shown and since is not None and since <= latest
+            visible = True
             if self._displayed:             # read to be muted is not enough: it was to be on show
-                visible = self._visible_since
-                seen = seen and visible is not None and visible <= latest
-            return self._choose(not seen, alarms if seen else None)
+                visible = self._visible_since is not None and self._visible_since <= latest
+            shown, since = self.off, self._silent_since
+            seen = visible and shown and since is not None and since <= latest
+            if not self.remote_muted:
+                return self._choose(not seen, alarms if seen else None)
+            since_when, ident = self._standing or (float("inf"), "")   # the mute judged is the mute named
+            remote_seen = visible and self.lift is not None and since_when <= latest
+            if not (self.muted or (self.off and not self._unmuting)):
+                # Only the dashboard's: the board's own is not wanted (it may still be being opened, and is left to
+                # that).
+                return self._lift(alarms, ident) if remote_seen else self._choose(True)
+            if not seen:
+                return self._choose(True)
+            if not remote_seen:
+                return self._choose(False, alarms)           # the board's own; the dashboard's stays
+            self._lifting_until = self._clock() + LIFT_SECONDS      # nothing says muted while both are opened
+            ok = self._choose(False, alarms)
+            if self.muted or not ok:                         # taken back, or PipeWire did not take it
+                self._lifting_until = float("-inf")
+                return ok
+            return self._lift(alarms, ident)
 
     def set(self, muted: bool) -> bool:
-        """Mute, or unmute. Returns whether the microphones read so afterwards; the satellite is told only then."""
+        """Mute, or unmute. Returns whether the microphones read so afterwards; the satellite is told only then.
+        Asked for by name (`mark1 mute off`), an unmute lifts a mute from the dashboard too."""
         with self._lock:
-            return self._choose(bool(muted))
+            ok = self._choose(bool(muted))
+            if ok and not muted and not self.muted and self.remote_muted and self.lift is not None:
+                self._lift(None, (self._standing or (0.0, ""))[1])   # by name: no lamp has to have shown it
+            return ok
+
+    def _lift(self, alarms: Optional[int], ident: str) -> bool:
+        """Turn on a microphone muted from the dashboard: asked of the satellite once, now, never later. For a hold,
+        not where an alarm has taken the lamp since it was judged (`alarms`), up to the moment the call is made.
+        Returns whether it was asked. The lock is held."""
+        def still() -> bool:
+            return alarms is None or self._alarms == alarms
+
+        self._lifts += 1
+        asked = self._lifts
+        self._lifting_until = self._clock() + LIFT_SECONDS
+        self._show_opening()                                 # nothing says muted before it can be heard
+        if not still():
+            log.warning("an alarm began before the dashboard's mute was lifted: it stays")
+            self._lifting_until = float("-inf")
+            return False
+        self.lift(lambda lifted: self._lifted(lifted, asked), ident, still)
+        return True
+
+    def _lifted(self, lifted: bool, asked: int) -> None:
+        if asked != self._lifts:
+            return                  # an earlier request, answered late: the newer one has its own window
+        if lifted:
+            log.info("the microphone, muted from the dashboard, is on again")
+            return
+        self._lifting_until = float("-inf")
+        log.warning("the dashboard's mute was not lifted: hold again, or run `thalovant-voice config mic on`")
 
     def _choose(self, muted: bool, guard: Optional[int] = None) -> bool:
         """`set`, with the lock held. `guard`: for a hold's unmute, the alarms counted when it was judged."""
@@ -330,6 +423,7 @@ class MicMute:
             self._unread = {identity: (flags, float("-inf")) for identity, (flags, _) in self._unread.items()
                             } if muted else {}
             if not muted:
+                self._opening_now = True
                 self._claim(False)                  # nothing is said of a mute while it is being undone
                 self._show_opening()
             self._remember()
@@ -349,6 +443,7 @@ class MicMute:
                 self._send(news, TELL_TRIES)        # under the lock: news goes out in the order things happened
         finally:
             self._fresh = False
+            self._opening_now = False
         if not ok and muted:
             log.error("could not mute the microphone: it may be open")
         elif not ok:
@@ -368,11 +463,21 @@ class MicMute:
         if self._unmuting:
             # Another try at opening: nothing says muted while it is made. Redrawn here, on the caller's thread.
             self._claim(False)
-            self._show_opening()
+            if not self.remote_muted:
+                # (Muted from the dashboard, the satellite stays deaf whatever PipeWire takes: still said, so that a
+                # hold can lift it.)
+                self._opening_now = True
+                self._show_opening()
         self._worker = threading.Thread(target=self._again, name="thalovant-devices-mute", daemon=True)
         self._worker.start()
 
     def _again(self) -> None:
+        try:
+            self._look_again()
+        finally:
+            self._opening_now = False
+
+    def _look_again(self) -> None:
         news: Optional[Tuple[bool, Any]] = None
         with self._lock:
             if not (self.muted or self._unmuting):

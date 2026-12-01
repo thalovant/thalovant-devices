@@ -218,10 +218,29 @@ class Actions:
         return items if isinstance(items, list) else None
 
     def mic(self, muted: bool, heard: Optional[Callable[[], None]] = None) -> None:
-        """`heard` is called once the satellite has answered, whatever it answered; never for a call not made or lost."""
+        """What the board's own microphone is. `heard` is called once the satellite has answered, whatever it
+        answered; never for a call not made or lost. It lifts no mute from the dashboard (`lift`: false): a report,
+        which may be sent again or at a start, is not a hand. (A satellite before 0.13.4 does not read `lift`.)"""
         def job() -> None:
-            if self._call("POST", "/v1/mic", {"muted": bool(muted)}) is not None and heard is not None:
+            body = {"muted": bool(muted), "lift": False}
+            if self._call("POST", "/v1/mic", body) is not None and heard is not None:
                 heard()
+
+        self._submit(job)
+
+    def lift_mic(self, done: Callable[[bool], None], ident: str = "",
+                 still: Optional[Callable[[], bool]] = None) -> None:
+        """A hand at the device turns on a microphone muted from the dashboard: the mute `ident` names, and no other
+        (always sent: "" is the mute that has no name, never "whichever stands").
+        `still` is asked just before the call is made (it may have waited its turn), and no says it is not made.
+        `done` is told whether the satellite did; a call dropped because it waited too long is not made late, and says
+        nothing."""
+        def job() -> None:
+            if still is not None and not still():
+                done(False)
+                return
+            result = self._call("POST", "/v1/mic", {"muted": False, "lift": True, "id": ident})
+            done(result is not None and result.get("ok") is True)
 
         self._submit(job)
 

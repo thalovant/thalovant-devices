@@ -130,7 +130,7 @@ sudo thalovant-devices check
 | told a request failed | amber while the apology is said | a frown after it |
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
-| muted (the knob held, or `mark1 mute`) | solid red | zipped lips |
+| muted (the knob held, `mark1 mute`, or from the dashboard) | solid red | zipped lips |
 | **microphone may be open** (a mute that is not seen to hold) | red and amber in turn | `MIC ON?` |
 | **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
 
@@ -241,6 +241,16 @@ only stops what rings or talks.
 
 [What the face says, and what holds across restarts](#what-the-face-says-and-what-holds-across-restarts) matters more
 than the command:
+
+### Muted from the dashboard
+
+The dashboard can mute a satellite's microphone, never turn it on. With thalovant-voice 0.13.4 or newer the satellite
+says so in its state file (`mic.remote`) and the face is the muted one: red eyes, zipped lips; a knob press starts no
+turn. **Holding the knob for three seconds turns it on** (our firmware, 1.4.3 or newer; let go before seven seconds,
+which opens the faceplate's menu), under the same rule as the board's own mute: only if the face already said muted
+when you pressed. Otherwise the hold mutes the board's microphone as well, and the next one turns both on.
+`sudo thalovant-devices mark1 mute off` turns both on whatever the face shows, and is the way with the stock firmware;
+so does `thalovant-voice config mic on` for the dashboard's. `mark1 status` says `muted_from_dashboard`.
 
 ### What the face says, and what holds across restarts
 

@@ -8,7 +8,8 @@ Replaces `ovos-phal-plugin-aiy-v2`. The LED lights from the wake word until the 
 hears you, then pulsing while it thinks and breathing while it speaks; see `indicator`); the button asks the satellite to listen, as the plugin's `button_event` did.
 Held for `mute_hold_seconds` (3) it mutes the microphone, held again it unmutes it (`mute.py`). The lamp is solid only
 while the microphone is read to be muted; a mute that does not hold flashes. A hold unmutes only where the lamp was
-solid before the button went down; otherwise it mutes.
+solid before the button went down; otherwise it mutes. A mute from the dashboard is shown the same way and lifted by
+the same hold.
 A Voice HAT (the first kit) has no RGB driver: the button's lamp is then a plain LED on GPIO 25.
 """
 
@@ -89,7 +90,7 @@ def build(cfg: Section, state_path: Any, control_path: Any) -> Optional[Indicato
     service = IndicatorService(cfg, lamp, state_path, control_path, button_action=cfg.button, voice=voice)
     if cfg.mute_hold_seconds > 0 and cfg.button != "none":      # "none": the button's pin is not ours
         service.mute = MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-aiy", tell=service.actions.mic,
-                               satellite=lambda: satellite_instance(control_path))
+                               satellite=lambda: satellite_instance(control_path), lift=service.actions.lift_mic)
         service.mute.drawn(False)                       # there is a lamp, and it has not said muted yet
     if cfg.button != "none":
         try:

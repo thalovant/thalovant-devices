@@ -304,6 +304,7 @@ class Director:
         self._saw_speaking = False
         self.mic_muted = False                   # the daemon says; the face shows it
         self.mic_open = False                    # to be muted and not seen so: the face warns of it
+        self.mic_remote = False                  # muted from the dashboard, as the state file says
         self.shows_mute = False                  # whether the last tick left the face saying muted
         self.drew = False                        # whether the last tick got as far as drawing the face
         self._ringing = False
@@ -374,7 +375,7 @@ class Director:
         elif kind == protocol.BUTTON:
             if self.cfg.buttons.enabled:
                 # Muted, or meant to be: a press starts no turn, it only silences what rings or talks.
-                if (self.mic_muted or self.mic_open) and not self._ringing:
+                if (self.mic_muted or self.mic_open or self.mic_remote) and not self._ringing:
                     self.actions.stop()
                 else:
                     self.actions.press()
