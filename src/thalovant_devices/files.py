@@ -11,9 +11,16 @@ end. So the target is first only named (`O_PATH` opens nothing), looked at, and 
 from __future__ import annotations
 
 import errno
+import json
+import logging
 import os
 import stat
 from typing import Any
+
+log = logging.getLogger("thalovant.devices.files")
+
+#: What a daemon of this version can show when the satellite asks (`shows.json`).
+SHOWS = ("find", "wake_try")
 
 #: Where "regular files" are the kernel talking: reading some of them waits, or takes the message away.
 _KERNEL = ("/proc/", "/sys/")
@@ -33,3 +40,29 @@ def read_regular(path: Any, limit: int) -> bytes:
     if len(data) > limit:
         raise OSError(errno.EFBIG, "larger than %d bytes" % limit, str(path))
     return data
+
+
+def write_shows(path: Any) -> bool:
+    """Say what this daemon's light can show, for the satellite to read: it cannot tell a daemon's version. The
+    folder is the unit's own `RuntimeDirectory`; anybody may read the file."""
+    part = "%s.part" % path
+    try:
+        os.makedirs(os.path.dirname(str(path)), mode=0o755, exist_ok=True)
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+        try:
+            os.fchmod(handle, 0o644)                      # whatever the umask says
+            os.write(handle, json.dumps({"v": 1, "shows": list(SHOWS)}).encode("ascii"))
+        finally:
+            os.close(handle)
+        os.replace(part, str(path))
+    except OSError as error:
+        log.warning("the satellite will not know what this light can show (%s)", error)
+        return False
+    return True
+
+
+def remove_shows(path: Any) -> None:
+    try:
+        os.unlink(str(path))
+    except OSError:
+        pass

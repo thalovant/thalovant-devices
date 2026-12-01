@@ -1,3 +1,15 @@
+thalovant-devices (0.14.0) unstable; urgency=medium
+
+  * "Find my speaker" and the wake word test (thalovant-voice 0.13.5 or
+    newer asks) have lights of their own on the AIY lamps, a plain LED and
+    the Mark 1.  A muted microphone's light only dips while its speaker is
+    found: never dark, and still muted on show.  Each daemon times them
+    itself, never longer than the satellite says.
+  * Each daemon says what its light can show, in shows.json under a
+    runtime directory of its own, for the satellite to read.
+
+ -- Thalovant <hello@thalovant.com>  Mon, 30 Nov 2026 18:30:00 -0500
+
 thalovant-devices (0.13.4) unstable; urgency=medium
 
   * A microphone muted from the dashboard is shown as the board's own mute

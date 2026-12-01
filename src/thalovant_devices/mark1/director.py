@@ -20,6 +20,10 @@ What each part of the faceplate says:
             amber                  the hub is out of reach, or the satellite is down
             blinking yellow        something is waiting (an unread notification)
             pulsing amber          an alarm or a timer is ringing
+            white, blinking        "Find my speaker" (the mouth: HERE); with the microphone muted the eyes stay
+                                   red and blink to a dim red, twice a second, beside the zipped lips
+            white, open            a wake word test runs (the mouth: TEST); cyan and a smile: that try would
+                                   have woken it
             bars (0 to 11)         the volume, for a moment, when it changes
             spinning               the satellite is starting
             red, amber in turn     the microphone was to be muted and may be open
@@ -67,7 +71,14 @@ YELLOW: Rgb = (255, 199, 31)
 RED: Rgb = (255, 13, 13)
 DARK: Rgb = (0, 0, 0)
 GREY: Rgb = (70, 65, 69)            # what Mycroft's own units turn to when they shut down
+WHITE: Rgb = (255, 255, 255)        # asked for from the dashboard: finding, and a wake word test
 
+#: Finding: the eyes' half period, and that of a muted microphone's red eyes (down to this, never dark).
+FIND_HALF_PERIOD = 0.2
+FIND_MUTED_HALF_PERIOD = 0.25
+MUTED_DIM_RED: Rgb = (64, 0, 0)
+#: A try of a wake word test that would have woken it: cyan eyes and a smile for this long.
+HIT_SECONDS = 0.8
 #: A waiting notification: the eyes are lit for this long, dark for this long (the same beat as the AIY lamps).
 NOTIFY_HALF_PERIOD = indicator.NOTIFY_HALF_PERIOD
 #: After the satellite process has not been seen, the eyes spin ("starting") for this long, not "down".
@@ -136,7 +147,8 @@ NIGHT_DARK_PAGE_SECONDS = 25.0
 #: Seconds each page of the idle mouth stays when an alarm or a long timer takes turns with it.
 IDLE_PAGE_SECONDS = 20.0
 #: What stands still on the mouth: drawn again now and then, and the eyes may glance about while it is up.
-STILL_FACES = ("blank", "clock", "icon", "smile", "weather", "date", "timer", "alarm", "cancelled", "alarmdot")
+STILL_FACES = ("blank", "clock", "icon", "smile", "weather", "date", "word", "timer", "alarm", "cancelled",
+               "alarmdot")
 LONG_TIMER_PAGE_SECONDS = 20.0
 ALARM_PAGE_SECONDS = 6.0
 #: The shortest sleep time sent: this program may be quiet for 30 seconds on the stock line.
@@ -177,6 +189,8 @@ class EyesPlan(NamedTuple):
     #: What a blink shows between two flashes of `color`; None: dark. (The faceplate can only blink to dark, so a
     #: blink with a colour between is run from here.)
     gap: Optional[Rgb] = None
+    #: A blink's half period; None: a waiting notification's.
+    half: Optional[float] = None
 
 
 class TextItem:
@@ -302,6 +316,8 @@ class Director:
         self._last_reply_at = 0.0
         self._pending_reply: Optional[Tuple[float, str, float]] = None      # (written at, text, first seen)
         self._saw_speaking = False
+        #: "Find" and a wake word test, as the state file asks for them.
+        self.asked = indicator.Asked(hit_seconds=HIT_SECONDS)
         self.mic_muted = False                   # the daemon says; the face shows it
         self.mic_open = False                    # to be muted and not seen so: the face warns of it
         self.mic_remote = False                  # muted from the dashboard, as the state file says
@@ -514,6 +530,7 @@ class Director:
 
     def tick(self, snap: Snapshot, now: float) -> None:
         self.shows_mute = self.drew = False      # until this tick has drawn it
+        self.asked.look(snap, now)               # timed from first sight, drawn or not
         self._observe(snap, now)
         self._observe_failures(snap, now)
         news = self.schedule.tick(snap, now, self._local().timestamp())
@@ -782,6 +799,9 @@ class Director:
         if self._ringing:
             return EyesPlan(AMBER, self.user_level, "pulse")          # as bright as by day: this one is to be seen
         if self.mic_muted:
+            if self.asked.finding:
+                # Still red, and never dark: only dipping.
+                return EyesPlan(MUTED_RED, self.user_level, "notify", gap=MUTED_DIM_RED, half=FIND_MUTED_HALF_PERIOD)
             # Solid red, open and still blinking; the volume knob keeps its bar.
             if now < self._vol_until and self._vol_percent is not None:
                 return EyesPlan(MUTED_RED, base, "volume", self._volume_bars())
@@ -791,6 +811,11 @@ class Director:
             if now < self._vol_until and self._vol_percent is not None:
                 return EyesPlan(AMBER, base, "volume", self._volume_bars())
             return EyesPlan(RED, base, "notify", gap=AMBER)
+        # Asked for: as bright as by day, and no passing signal over them.
+        if self.asked.finding:
+            return EyesPlan(WHITE, self.user_level, "notify", half=FIND_HALF_PERIOD)
+        if self.asked.testing:
+            return EyesPlan(CYAN if self.asked.hit else WHITE, self.user_level, "open")
         mode = "open"
         if state == "starting":
             colour, mode = colour, "spin"
@@ -836,6 +861,8 @@ class Director:
 
     def _admit_text(self, snap: Snapshot, now: float) -> None:
         """Start the next queued text when the mouth is free for it."""
+        if self.asked.finding or self.asked.testing:
+            return
         if self._text is not None:
             if snap.busy or self._alarm_active(snap):
                 self._text = None            # a conversation takes the mouth; the text is not worth interrupting it for
@@ -870,6 +897,8 @@ class Director:
             return self._ring_plan(snap, now)
         short = self._short_timer(snap)
         final = short if short is not None and short[1] <= TIMER_FINAL_SECONDS else None
+        if self.mic_muted and self.asked.finding:
+            return ("icon", "muted_soundoff" if snap.sound_off else "muted")        # the zipped lips stay
         if self.mic_muted and (state != "speaking" or snap.sound_off):
             # Zipped lips (beside a crossed-out speaker when the sound is off too), unless there is something to read
             # or a timer about to end.
@@ -881,6 +910,10 @@ class Director:
         if self.mic_open and (state != "speaking" or snap.sound_off):
             # Nothing waiting to be read comes before this; a timer in its last minute does.
             return final if final is not None else ("icon", "micopen")
+        if self.asked.finding:
+            return ("word", "HERE")
+        if self.asked.testing:
+            return ("smile",) if self.asked.hit else ("word", "TEST")
         if state == "hearing":
             return ("listen",)
         if state == "thinking":
@@ -1080,8 +1113,10 @@ class Director:
             if prev is None or prev.level != plan.level:
                 self._send_level(plan.level, now)
             self._unlook = None                  # ending a glance now would end the movement with it
-            if prev is None or prev.mode != plan.mode or prev.color != plan.color or prev.gap != plan.gap:
-                send(protocol.eyes_flash(plan.color, int(NOTIFY_HALF_PERIOD * 1000)) if plan.mode == "notify"
+            if (prev is None or prev.mode != plan.mode or prev.color != plan.color or prev.gap != plan.gap
+                    or prev.half != plan.half):
+                send(protocol.eyes_flash(plan.color, int((plan.half or NOTIFY_HALF_PERIOD) * 1000))
+                     if plan.mode == "notify"
                      else protocol.eyes_pulse(plan.color, int(PULSE_PERIOD * 1000)))
             self._eyes = plan
             return
@@ -1123,7 +1158,9 @@ class Director:
     def _apply_mouth_level(self, now: float) -> None:
         if not self._effects:
             return
-        wanted = int(self.cfg.night.mouth_level) if self._night() and not self._ringing else MOUTH_DAY_LEVEL
+        asked = self.asked.finding or self.asked.testing
+        wanted = (int(self.cfg.night.mouth_level) if self._night() and not (self._ringing or asked)
+                  else MOUTH_DAY_LEVEL)
         if wanted != self._mouth_level or now - self._mouth_level_at >= MOUTH_LEVEL_EVERY:
             self._mouth_level, self._mouth_level_at = wanted, now
             self.link.send(protocol.mouth_level(wanted), key="mouth.level")
@@ -1180,7 +1217,7 @@ class Director:
             send("mouth.listen")
         elif kind == "think":
             send("mouth.think")
-        elif kind == "date":
+        elif kind in ("date", "word"):
             send("mouth.reset")
             send("mouth.text=" + plan[1])
         elif kind in ("timer", "alarm", "ring", "cancelled", "alarmdot"):
@@ -1252,7 +1289,8 @@ class Director:
         self.weather.maybe_ask(now, quiet=(self.cfg.mouth.idle == "info" and not self._night()
                                            and snap.alive and snap.state == "listening" and not snap.busy
                                            and snap.hub_connected is not False
-                                           and not (self.mic_muted or self.mic_open)))
+                                           and not (self.mic_muted or self.mic_open)
+                                           and snap.find is None and snap.wake_try is None))
         if self._mouth and self._mouth[0] in STILL_FACES and now - self._mouth_drawn_at >= REASSERT_SECONDS:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)
@@ -1387,7 +1425,7 @@ class Director:
         blink that shows a colour between two flashes (no faceplate can)."""
         if not self._eyes or self._eyes.mode != "notify" or (self._effects and self._eyes.gap is None):
             return
-        lit = int((now - self._notify_since) / NOTIFY_HALF_PERIOD) % 2 == 0
+        lit = int((now - self._notify_since) / (self._eyes.half or NOTIFY_HALF_PERIOD) + 1e-6) % 2 == 0
         if lit == self._notify_lit:
             return
         self._notify_lit = lit
@@ -1409,7 +1447,7 @@ class Director:
         state = self._conv_state(snap, now)
         # Not while the eyes show something else (spinning, thinking narrowed, the volume, an alarm).
         awake = (eyes is not None and eyes.mode == "open" and state in ("listening", "hearing", "speaking")
-                 and not self._alarm_active(snap))
+                 and not self._alarm_active(snap) and not self.asked.testing)
         if not awake:
             self._next_blink = max(self._next_blink, now + 0.8)        # and soon after, as people do
             self._double_blink = False

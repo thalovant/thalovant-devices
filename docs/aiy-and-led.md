@@ -58,6 +58,30 @@ is gamma-corrected so that a breath looks even. `pulse: false` keeps the lamp st
 this daemon's default, say on until the turn ends.) `extras: false` leaves only the turn's light and the two mutes'
 (the microphone's, its warning included, and the sound's).
 
+## Finding the speaker, and the wake word test
+
+With thalovant-voice 0.13.5 or newer the dashboard can ask a speaker to show itself ("Find my speaker", ten
+seconds) and can run a wake word test (a minute, during which the speaker only measures and acts on nothing said).
+The state file says so (`find`, `wake_try`), and the lamp shows it:
+
+| Asked for | One-colour lamp (AIY v1, a plain LED) | The Bonnet's RGB lamp |
+| --- | --- | --- |
+| find | four flashes of 0.1 s, half a second dark, again | white blinking, every 0.4 s |
+| a wake word test | a slow low breath | the same breath in white |
+| a try that would have woken it | full for 0.6 s | cyan for 0.6 s |
+| find, with the microphone muted | the muted light, dipping to a quarter twice a second | the same, in red |
+
+* A ringing alarm comes first, then the muted microphone's lights, then find, then the test, then everything else.
+  Because somebody asked, `extras: false` and night dimming do not apply, and no passing signal draws over them.
+* A muted lamp that is being found never goes dark and still counts as "muted" on show: a three-second hold works as
+  it does at rest.
+* The lamp times them itself, from the first time it sees them and never longer than the satellite says, so a
+  satellite that stops in the middle leaves nothing running.
+* A press during find stops it (the satellite sees to that) and starts no turn.
+* With Google's own driver (`aiy.sysfs`) the chip makes the test's breath itself, and it dips to dark.
+* The daemon says what its lamp can show in `/run/thalovant-aiy/shows.json` (`/run/thalovant-led/` for a plain LED).
+  Without that file, from an older daemon, the satellite tells the dashboard it has no light.
+
 ## Muting the microphone
 
 Holding the button for `mute_hold_seconds` (3) mutes the board's PipeWire capture nodes: every program that records

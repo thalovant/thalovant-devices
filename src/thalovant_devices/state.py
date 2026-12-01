@@ -46,6 +46,8 @@ FRESH_SECONDS = 45.0
 STATES = ("starting", "listening", "hearing", "thinking", "speaking", "down")
 #: A state file larger than this is not one of the satellite's.
 MAX_BYTES = 2 * 1024 * 1024
+#: The longest a light is asked to find the speaker or show a wake word test, whatever the file says.
+ASKED_SECONDS_MOST = 120.0
 
 
 def state_dir_for(user_home: Path) -> Path:
@@ -134,6 +136,10 @@ class Snapshot:
     mic_remote: bool = False
     #: Which dashboard mute that is (`mic.id`): a lift names it.
     mic_remote_id: str = ""
+    #: "Find my speaker" is running: (which one, for how many seconds at most). thalovant-voice 0.13.5.
+    find: Optional[Tuple[str, float]] = None
+    #: A wake word test is running: (which one, for how many seconds at most, how many tries would have woken it).
+    wake_try: Optional[Tuple[str, float, int]] = None
     raw: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
@@ -154,6 +160,23 @@ class Snapshot:
 
 
 DOWN = Snapshot()
+
+
+def _asked(value: Any) -> Optional[Tuple[str, float]]:
+    """(id, seconds) of something the satellite asks the lights to show, or None."""
+    asked = _dict(value)
+    ident, seconds = _text(asked.get("id"))[:32], _number(asked.get("seconds"))
+    if not ident or seconds is None or seconds <= 0:
+        return None
+    return ident, min(seconds, ASKED_SECONDS_MOST)
+
+
+def _wake_try(value: Any) -> Optional[Tuple[str, float, int]]:
+    asked = _asked(value)
+    if asked is None:
+        return None
+    hits = _number(_dict(value).get("hits"))
+    return asked + (max(0, int(hits)) if hits is not None else 0,)
 
 
 #: A timer further off than this is not counted down on a face or a lamp.
@@ -232,6 +255,8 @@ def parse(document: Any, *, alive: bool = True, serial: int = 0) -> Snapshot:
         volume_event=event if isinstance(event, dict) else None,
         mic_remote=_dict(doc.get("mic")).get("remote") is True,
         mic_remote_id=_text(_dict(doc.get("mic")).get("id"))[:32],
+        find=_asked(doc.get("find")),
+        wake_try=_wake_try(doc.get("wake_try")),
         raw=doc,
     )
 

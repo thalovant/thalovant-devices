@@ -11,6 +11,8 @@ NotifyAccess=main
 # gpiozero's lgpio backend writes a notification file into the working directory; / is read-only here.
 WorkingDirectory=/tmp
 ExecStart=/usr/bin/thalovant-devices run led
+# What the lamp can show, for the satellite to read (shows.json). Its own: systemd removes it with the unit.
+RuntimeDirectory=thalovant-led
 Restart=on-failure
 RestartSec=3
 WatchdogSec=30
