@@ -15,7 +15,7 @@ from . import indicator
 from .aiy import ktd202x
 from .config import Section
 from .control import Actions, ControlClient
-from .files import remove_shows, write_shows
+from .files import SHOWS_EVERY, remove_shows, write_shows
 from .runtime import Stopper, nothing_to_do, run_loop, setup_logging
 from .state import Snapshot, StateReader, timer_remaining
 
@@ -288,6 +288,8 @@ class IndicatorService:
         self.mute = mute
         #: The dashboard muted the microphone, as the satellite's state file last said.
         self._remote_muted = False
+        #: The chime before a dashboard unmute plays, as it last said.
+        self._chiming = False
         #: The satellite's speech timeline (`SpeechSync`): while it speaks the lamp moves with the sound.
         self.voice = voice
         self._envelope = 0.0
@@ -313,8 +315,9 @@ class IndicatorService:
         self.asked = indicator.Asked()
         #: Where to say what this light can show, once it is open (`shows.json`); None: nowhere.
         self.shows: Optional[Path] = None
-        #: Whether that file last said the board's mute is wanted.
+        #: Whether that file last said the board's mute is wanted, and when it was written.
         self._said_mute = False
+        self._said_at: Optional[float] = None
         self.mode = indicator.OFF
         self._since = 0.0
         self._fade_from = 0.0
@@ -325,6 +328,8 @@ class IndicatorService:
     def button_down(self) -> None:
         self._held = False
         self._down_at = self._mono()
+        if self._chiming:
+            self.actions.stop()        # the satellite takes it as "no" to the unmute it chimes for
 
     def button_held(self) -> None:
         """The button has been down for the mute's time (called from the button's own thread)."""
@@ -357,8 +362,10 @@ class IndicatorService:
     def tick(self, snap: Snapshot, now: float) -> None:
         self.asked.look(snap, now)
         self._remote_muted = snap.mic_remote
+        self._chiming = snap.mic_opening is not None
         if self.mute is not None:
             self.mute.remote(snap.mic_remote, snap.mic_remote_id)
+            self.mute.chiming(self._chiming)
             if self.cfg.extras and snap.alarm_ringing is not None and not snap.alarm_paused:
                 # First: a hold judged from here on finds nothing on show, and a try that `keep` starts counts it.
                 self.mute.drawn(False)
@@ -366,8 +373,9 @@ class IndicatorService:
             self.mute.keep()
         # Without a button that mutes (a plain LED, a hold switched off) a dashboard mute is still shown.
         muted, mic_open = self.mute.shown() if self.mute is not None else (snap.mic_remote, False)
-        if self.shows is not None and self._board_mute() != self._said_mute:
-            self._say_shows()
+        if self.shows is not None and (self._board_mute() != self._said_mute or self._said_at is None
+                                       or now - self._said_at >= SHOWS_EVERY):
+            self._say_shows(now)
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
                                   muted=muted, mic_open=mic_open, asked=self.asked)
         if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until
@@ -460,10 +468,12 @@ class IndicatorService:
     def _board_mute(self) -> bool:
         return self.mute is not None and bool(self.mute.muted)
 
-    def _say_shows(self) -> None:
+    def _say_shows(self, now: Optional[float] = None) -> None:
         """`shows.json`: what the lamp can show, and whether the board's own mute is wanted (the satellite then never
-        opens the microphone for the dashboard, whether that mute is seen to hold or not)."""
+        opens the microphone for the dashboard, whether that mute is seen to hold or not). Written again every few
+        seconds: the satellite goes by nothing older."""
         wanted = self._board_mute()
+        self._said_at = now
         if write_shows(self.shows, mute=wanted):
             self._said_mute = wanted
 

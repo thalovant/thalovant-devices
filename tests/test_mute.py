@@ -1001,6 +1001,9 @@ class FakeMute:
     def remote(self, muted, ident=""):
         pass
 
+    def chiming(self, playing):
+        pass
+
     def drawn(self, muted):
         pass
 

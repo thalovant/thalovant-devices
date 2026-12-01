@@ -88,7 +88,9 @@ Where somebody at the speaker allowed it (`thalovant-voice config remote mic-unm
 newer), the dashboard can turn on again a microphone it muted. The speaker chimes first, and the lamp says so for
 five seconds: long flashes with a short dark between them (white and red in turn on the Bonnet), before anything but
 a ringing alarm and the mute's own lights. It is never done over the board's mute: while the button's mute is wanted,
-`shows.json` says `"mute": true` and the satellite refuses.
+`shows.json` says `"mute": true` and the satellite refuses. The daemon writes that file again every five seconds, and
+without a fresh one the satellite does not open the microphone. While the chime plays, a press stops it, and a hold
+mutes the board's microphone rather than turning anything on.
 
 ## Muting the microphone
 

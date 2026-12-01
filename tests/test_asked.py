@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from tests.harness import Bench, doc, needs_firmware, pack
-from tests.test_mute import FakeActions, FakeMute, Lamp
+from tests.test_mute import Base, FakeActions, FakeMute, Lamp
 from thalovant_devices import config, files, indicator, lamps, state
 from thalovant_devices.aiy import daemon as aiy_daemon
 from thalovant_devices.led import daemon as led_daemon
@@ -308,7 +308,7 @@ class ShowsTests(unittest.TestCase):
             service.director.weather._ask = lambda *a, **k: None
             service.director.schedule.fetch = lambda *a, **k: None
             service.tick(snap(), 0.0)                                 # no faceplate yet
-            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(path.read_text())["shows"], [])
             service.link._connected.set()
             service.director._ready_at = 0.0
             service.tick(snap(), 1.0)
@@ -316,7 +316,7 @@ class ShowsTests(unittest.TestCase):
             service.link._connected.clear()                           # unplugged
             service.director._ready_at = None
             service.tick(snap(), 2.0)
-            self.assertFalse(path.exists())
+            self.assertEqual(json.loads(path.read_text())["shows"], [])
 
 
 @needs_firmware
@@ -472,6 +472,132 @@ class OpenedFaceTests(unittest.TestCase):
         self.assertIn(frozenset({pack(d.MUTED_RED)}), seen)
         b.advance(6.0, s)
         self.assertEqual(b.director._eyes.color, d.BRAND)
+
+
+
+CHIMING = {"id": "c1", "seconds": 5}
+
+
+def chiming_snap(on=True, **extra):
+    extra["mic"] = {"muted": True, "remote": True, "id": "m1"}
+    if on:
+        extra["mic_opening"] = CHIMING
+    return snap(**extra)
+
+
+class ChimingTests(Base):
+    """While the dashboard's unmute chimes, a hand at the board means "no"."""
+
+    def board(self):
+        self.pw.load("open")
+        self.actions = FakeActions()
+        self.mute = self.make()
+        self.lifts = []
+        self.mute.lift = lambda done, ident, still: self.lifts.append(ident)
+        cfg, _ = config.validate({"aiy": {}})
+        service = lamps.IndicatorService(cfg.aiy, Lamp(), Path("/nowhere/s"), Path("/nowhere/c"),
+                                         actions=self.actions, button_action="action", mute=self.mute)
+        service._mono = lambda: self.now[0]
+        return service
+
+    def look(self, service, seconds, chime):
+        for _ in range(max(1, int(seconds / 0.5))):
+            self.mute._next = 0.0
+            self.again(self.mute, 0.5)
+            service.tick(chiming_snap(chime), self.now[0])
+
+    def hold(self, service, chime_for, for_=3.0):
+        service.button_down()
+        if chime_for:
+            self.look(service, chime_for, True)
+        self.look(service, for_ - chime_for, False)
+        service.button_held()
+        service.button_up()
+
+    def test_a_button_pressed_while_it_chimes_stops_it_at_once(self):
+        service = self.board()
+        self.look(service, 3.0, False)                      # muted from the dashboard, on show
+        self.look(service, 0.5, True)
+        service.button_down()
+        self.assertEqual(self.actions.calls, ["stop"])
+
+    def test_a_hold_that_meets_the_chime_mutes_and_lifts_nothing(self):
+        service = self.board()
+        self.look(service, 3.0, False)
+        self.look(service, 0.5, True)
+        self.hold(service, 1.0)
+        self.assertEqual((self.lifts, self.mute.muted), ([], True))
+        self.assertTrue(self.pw.all_silent())
+
+    def test_a_hold_begun_just_before_the_chime_too(self):
+        service = self.board()
+        self.look(service, 3.0, False)
+        service.button_down()
+        self.look(service, 1.0, False)
+        self.look(service, 1.0, True)
+        self.look(service, 1.0, False)
+        service.button_held()
+        self.assertEqual((self.lifts, self.mute.muted), ([], True))
+
+    def test_a_hold_long_after_a_chime_is_an_ordinary_hold(self):
+        service = self.board()
+        self.look(service, 3.0, False)
+        self.look(service, 0.5, True)
+        self.look(service, 5.0, False)
+        self.hold(service, 0.0)
+        self.assertEqual((self.lifts, self.mute.muted), (["m1"], False))
+
+    def test_a_state_file_says_when_it_chimes(self):
+        self.assertEqual(chiming_snap().mic_opening, ("c1", 5.0))
+        self.assertIsNone(snap().mic_opening)
+
+
+class ReportingTests(Base):
+    """`shows.json` is the satellite's word on the board's mute: rewritten every few seconds, and never gone while
+    the daemon runs."""
+
+    def test_a_lamp_rewrites_it_every_few_seconds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shows.json"
+            cfg, _ = config.validate({"aiy": {}})
+            service = lamps.IndicatorService(cfg.aiy, Lamp(), Path("/nowhere/s"), Path("/nowhere/c"),
+                                             actions=FakeActions(), mute=FakeMute())
+            service.shows = path
+            service.tick(snap(), 100.0)
+            writes = []
+            with mock.patch.object(lamps, "write_shows", lambda *a, **k: writes.append(k) or True):
+                for at in (101.0, 104.0, 105.5, 108.0, 110.6):
+                    service.tick(snap(), at)
+            self.assertEqual(len(writes), 2)
+
+    def test_the_faceplate_gone_the_mute_is_still_said(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shows.json"
+            cfg, _ = config.validate({"mark1": {}})
+            mute = FakeMute()
+            service = Mark1Service(cfg.mark1, Path("/nowhere/s"), Path("/nowhere/c"), socket_path=None,
+                                   level_path=Path(tmp) / "level", mute=mute, shows_path=str(path))
+            self.addCleanup(service.actions.close)
+            service.director.weather._ask = lambda *a, **k: None
+            service.director.schedule.fetch = lambda *a, **k: None
+
+            def said():
+                return json.loads(path.read_text())
+
+            service.tick(snap(), 0.0)                              # no faceplate yet
+            self.assertEqual((said()["shows"], said()["mute"]), ([], False))
+            service.link._connected.set()
+            service.director._ready_at = 0.0
+            service.tick(snap(), 1.0)
+            self.assertIn("mic_unmute", said()["shows"])
+            service.link._connected.clear()                        # unplugged, and the knob's mute wanted
+            service.director._ready_at = None
+            mute.muted = True
+            service.tick(snap(), 2.0)
+            self.assertEqual((said()["shows"], said()["mute"]), ([], True))
+            os.utime(path, (0, 0))
+            service.tick(snap(), 8.0)                              # said again though nothing changed
+            self.assertGreater(path.stat().st_mtime, 1000)
 
 
 if __name__ == "__main__":
