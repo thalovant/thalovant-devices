@@ -19,6 +19,9 @@ from ..mark1.speechsync import SpeechSync
 
 log = logging.getLogger("thalovant.devices.led")
 
+#: Where this daemon says what its light can show (the unit's RuntimeDirectory).
+SHOWS_PATH = "/run/thalovant-led/shows.json"
+
 
 def build(cfg: Section, state_path: Any, control_path: Any) -> Optional[IndicatorService]:
     if cfg.gpio is None:
@@ -38,7 +41,10 @@ def build(cfg: Section, state_path: Any, control_path: Any) -> Optional[Indicato
         except (OSError, TypeError):
             return None
 
-    return IndicatorService(cfg, lamp, state_path, control_path, voice=SpeechSync(timeline) if cfg.follow_audio else None)
+    service = IndicatorService(cfg, lamp, state_path, control_path,
+                               voice=SpeechSync(timeline) if cfg.follow_audio else None)
+    service.shows = Path(SHOWS_PATH)
+    return service
 
 
 def main(config_path: Optional[Path] = None, verbose: bool = False) -> int:

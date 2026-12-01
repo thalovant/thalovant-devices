@@ -13,6 +13,8 @@ WorkingDirectory=/tmp
 ExecStart=/usr/bin/thalovant-devices run aiy
 # The button's mute is kept here across restarts, and pushed to PipeWire again after each.
 StateDirectory=thalovant-devices
+# What the lamp can show, for the satellite to read (shows.json). Its own: systemd removes it with the unit.
+RuntimeDirectory=thalovant-aiy
 Restart=on-failure
 RestartSec=3
 WatchdogSec=30

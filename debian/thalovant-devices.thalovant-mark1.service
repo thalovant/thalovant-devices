@@ -15,7 +15,8 @@ Restart=on-failure
 RestartSec=3
 WatchdogSec=30
 # The control socket for `thalovant-devices mark1 ...`, and the brightness chosen in the faceplate's menu.
-RuntimeDirectory=thalovant-devices
+# (thalovant-mark1: what the faceplate can show, for the satellite to read, shows.json.)
+RuntimeDirectory=thalovant-devices thalovant-mark1
 StateDirectory=thalovant-devices
 # It reads the satellite's files and writes nothing of the satellite's.
 NoNewPrivileges=yes

@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, Optional
 from .. import config as configuration
 from ..mute import KEEP_DIR, MicMute, satellite_instance
 from ..control import Actions, ControlClient
+from ..files import remove_shows, write_shows
 from ..runtime import Stopper, nothing_to_do, run_loop, setup_logging
 from ..state import StateReader
 from . import protocol, speechsync
@@ -35,6 +36,8 @@ from .link import FaceplateLink, open_serial
 log = logging.getLogger("thalovant.devices.mark1")
 
 SOCKET_PATH = "/run/thalovant-devices/mark1.sock"
+#: Where this daemon says what the faceplate can show (the unit's second RuntimeDirectory).
+SHOWS_PATH = "/run/thalovant-mark1/shows.json"
 LEVEL_FILE = "/var/lib/thalovant-devices/mark1.json"
 #: At least this long between two hardware resets of the Arduino.
 RESET_EVERY = 300.0
@@ -104,7 +107,7 @@ class Mark1Service:
     def __init__(self, cfg: Any, state_path: Any, control_path: Any, *,
                  opener: Optional[Callable[[], Any]] = None, system: Optional[System] = None,
                  socket_path: Optional[str] = SOCKET_PATH, level_path: Path = Path(LEVEL_FILE),
-                 mute: Optional[MicMute] = None) -> None:
+                 mute: Optional[MicMute] = None, shows_path: Optional[str] = None) -> None:
         self.cfg = cfg
         self.reader = StateReader(state_path)
         self.actions = Actions(ControlClient(control_path))
@@ -135,6 +138,9 @@ class Mark1Service:
         self._lost = 0
         self.director.weather._ask = self.actions.ask_quietly
         self.director.schedule.fetch = self.actions.alarms
+        #: Where to say what the face can show, once it has been drawn on; None: nowhere.
+        self.shows_path = shows_path
+        self._said_shows = False
         self._socket_path = socket_path
         self._server: Optional[socketserver.BaseServer] = None
         self._last_reset = -RESET_EVERY
@@ -209,6 +215,17 @@ class Mark1Service:
         self.director.mic_muted, self.director.mic_open = self.mute.shown()
         self.director.tick(snap, now)
         self.mute.drawn(self.director.shows_mute)
+        self._say_shows()
+
+    def _say_shows(self) -> None:
+        """While there is a face to draw on, and only then, the satellite is told what it can show."""
+        if self.shows_path is None:
+            return
+        if self.director.drew and not self._said_shows:
+            self._said_shows = write_shows(self.shows_path)
+        elif self._said_shows and not self.link.connected:
+            remove_shows(self.shows_path)
+            self._said_shows = False
 
     def interval(self) -> float:
         return SPEAKING_TICK_SECONDS if self.director.speaking else TICK_SECONDS
@@ -227,6 +244,8 @@ class Mark1Service:
             self.link.stop()
             self.actions.close()
             self._unserve()
+            if self.shows_path is not None:
+                remove_shows(self.shows_path)
 
     def _silent(self, now: float) -> None:
         gpio = self.cfg.reset_gpio
@@ -363,5 +382,5 @@ def main(config_path: Optional[Path] = None, verbose: bool = False) -> int:
         return nothing_to_do("no faceplate here (%s does not exist): nothing to do" % mark1.port)
     where = configuration.Locator(cfg)
     log.info("faceplate on %s at %d baud; satellite state in %s", mark1.port, mark1.rate, where.directory())
-    Mark1Service(mark1, where.state_path, where.control_path).run()
+    Mark1Service(mark1, where.state_path, where.control_path, shows_path=SHOWS_PATH).run()
     return 0

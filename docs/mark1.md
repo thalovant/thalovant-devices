@@ -130,6 +130,8 @@ sudo thalovant-devices check
 | told a request failed | amber while the apology is said | a frown after it |
 | running a timer | amber in its last ten seconds | the time left ([alarms and timers](#alarms-and-timers)) |
 | playing music | | a note, and "artist - title" scrolling when a track starts |
+| being found from the dashboard ([find and the wake word test](#find-and-the-wake-word-test)) | white, blinking | `HERE` |
+| in a wake word test | white; cyan for a try that would have woken it | `TEST`; a smile for such a try |
 | muted (the knob held, `mark1 mute`, or from the dashboard) | solid red | zipped lips |
 | **microphone may be open** (a mute that is not seen to hold) | red and amber in turn | `MIC ON?` |
 | **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
@@ -179,6 +181,18 @@ sudo thalovant-devices mark1 probe        # with the daemon stopped: asks the fa
 
 What is on the wire, and what the firmware does that the notes say it does not: [firmware notes](firmware-notes.md).
 Our own faceplate firmware, with a faster line and effects it runs itself: [firmware/mark1](../firmware/mark1/README.md).
+
+## Find and the wake word test
+
+With thalovant-voice 0.13.5 or newer the dashboard can ask the speaker to show itself ("Find my speaker", ten
+seconds) and can run a wake word test (a minute, during which the speaker only measures and acts on nothing said).
+The face shows both, by day's brightness even at night, and nothing passing (the volume bars, a message, the
+temperature question) comes between. A ringing alarm comes first. With the microphone muted, find keeps the zipped
+lips and blinks the red eyes down to a dim red, twice a second, never dark; the face still counts as saying
+"muted", so a three-second hold works as at rest. A knob press during find stops it and starts no turn.
+
+The daemon says what the face can show in `/run/thalovant-mark1/shows.json`, once it has drawn on the faceplate.
+Without that file, from an older daemon, the satellite tells the dashboard it has no light.
 
 ## Time, date and temperature
 

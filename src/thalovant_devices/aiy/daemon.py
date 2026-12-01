@@ -30,6 +30,8 @@ from .ktd202x import Ktd202x
 log = logging.getLogger("thalovant.devices.aiy")
 
 BOUNCE_SECONDS = 0.08
+#: Where this daemon says what its light can show (the unit's RuntimeDirectory).
+SHOWS_PATH = "/run/thalovant-aiy/shows.json"
 #: The LED driver is loaded by the kernel a moment after boot; an `auto` daemon that starts first waits this long for it.
 DRIVER_WAIT_SECONDS = 60.0
 
@@ -88,6 +90,7 @@ def build(cfg: Section, state_path: Any, control_path: Any) -> Optional[Indicato
         return None
     voice = SpeechSync(lambda: _beside(state_path, "speech-sync.json")) if cfg.follow_audio else None
     service = IndicatorService(cfg, lamp, state_path, control_path, button_action=cfg.button, voice=voice)
+    service.shows = Path(SHOWS_PATH)
     if cfg.mute_hold_seconds > 0 and cfg.button != "none":      # "none": the button's pin is not ours
         service.mute = MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-aiy", tell=service.actions.mic,
                                satellite=lambda: satellite_instance(control_path), lift=service.actions.lift_mic)
