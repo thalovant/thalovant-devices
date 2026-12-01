@@ -230,7 +230,8 @@ class Actions:
 
     def lift_mic(self, done: Callable[[bool], None], ident: str = "",
                  still: Optional[Callable[[], bool]] = None) -> None:
-        """A hand at the device turns on a microphone muted from the dashboard: the mute `ident` names, and no other.
+        """A hand at the device turns on a microphone muted from the dashboard: the mute `ident` names, and no other
+        (always sent: "" is the mute that has no name, never "whichever stands").
         `still` is asked just before the call is made (it may have waited its turn), and no says it is not made.
         `done` is told whether the satellite did; a call dropped because it waited too long is not made late, and says
         nothing."""
@@ -238,10 +239,7 @@ class Actions:
             if still is not None and not still():
                 done(False)
                 return
-            body: Dict[str, Any] = {"muted": False, "lift": True}
-            if ident:
-                body["id"] = ident
-            result = self._call("POST", "/v1/mic", body)
+            result = self._call("POST", "/v1/mic", {"muted": False, "lift": True, "id": ident})
             done(result is not None and result.get("ok") is True)
 
         self._submit(job)

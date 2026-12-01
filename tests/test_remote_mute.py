@@ -457,7 +457,7 @@ class CallTests(unittest.TestCase):
         self.assertTrue(self.actions.drain(5))
         self.assertEqual(_Port.calls, [("/v1/mic", {"muted": True, "lift": False}),
                                        ("/v1/mic", {"muted": False, "lift": False}),
-                                       ("/v1/mic", {"muted": False, "lift": True})])
+                                       ("/v1/mic", {"muted": False, "lift": True, "id": ""})])
         self.assertEqual(done, [True])
         _Port.answer = {"ok": False, "kind": "mic_lift_failed"}
         self.actions.lift_mic(done.append, "a1b2", lambda: True)

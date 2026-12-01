@@ -237,8 +237,8 @@ class MicMute:
         #: The dashboard muted the microphone (`remote`), since when this daemon has seen it so without a break, and
         #: until when nothing is said of it because it is being lifted.
         self.remote_muted = False
-        self._remote_id = ""
-        self._remote_since: Optional[float] = None
+        #: (since when, which mute): one value, since another thread reads both.
+        self._standing: Optional[Tuple[float, str]] = None
         self._lifting_until = float("-inf")
         #: A push that opens the board's own microphone is under way.
         self._opening_now = False
@@ -309,12 +309,10 @@ class MicMute:
         """Whether the satellite says the dashboard muted it, and which mute that is: said at every frame, before
         anything that judges a hold. Another mute is a new one, seen from now."""
         if not muted:
-            self._remote_since = None
-            self._remote_id = ""
+            self._standing = None
             self._lifting_until = float("-inf")
-        elif self._remote_since is None or ident != self._remote_id:
-            self._remote_since = self._clock()
-            self._remote_id = ident
+        elif self._standing is None or self._standing[1] != ident:
+            self._standing = (self._clock(), ident)
             self._lifting_until = float("-inf")
         self.remote_muted = bool(muted)
 
@@ -359,8 +357,8 @@ class MicMute:
             seen = visible and shown and since is not None and since <= latest
             if not self.remote_muted:
                 return self._choose(not seen, alarms if seen else None)
-            standing, ident = self._remote_since, self._remote_id      # the mute judged is the mute named
-            remote_seen = visible and self.lift is not None and standing is not None and standing <= latest
+            since_when, ident = self._standing or (float("inf"), "")   # the mute judged is the mute named
+            remote_seen = visible and self.lift is not None and since_when <= latest
             if not (self.muted or (self.off and not self._unmuting)):
                 # Only the dashboard's: the board's own is not wanted (it may still be being opened, and is left to
                 # that).
@@ -382,7 +380,7 @@ class MicMute:
         with self._lock:
             ok = self._choose(bool(muted))
             if ok and not muted and not self.muted and self.remote_muted and self.lift is not None:
-                self._lift(None, self._remote_id)       # asked for by name: no lamp has to have shown it
+                self._lift(None, (self._standing or (0.0, ""))[1])   # by name: no lamp has to have shown it
             return ok
 
     def _lift(self, alarms: Optional[int], ident: str) -> bool:
