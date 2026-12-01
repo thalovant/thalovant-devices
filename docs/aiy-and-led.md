@@ -82,6 +82,16 @@ The state file says so (`find`, `wake_try`), and the lamp shows it:
 * The daemon says what its lamp can show in `/run/thalovant-aiy/shows.json` (`/run/thalovant-led/` for a plain LED).
   Without that file, from an older daemon, the satellite tells the dashboard it has no light.
 
+## The microphone turned on from the dashboard
+
+Where somebody at the speaker allowed it (`thalovant-voice config remote mic-unmute on`, thalovant-voice 0.13.6 or
+newer), the dashboard can turn on again a microphone it muted. The speaker chimes first, and the lamp says so for
+five seconds: long flashes with a short dark between them (white and red in turn on the Bonnet), before anything but
+a ringing alarm and the mute's own lights. It is never done over the board's mute: while the button's mute is wanted,
+`shows.json` says `"mute": true` and the satellite refuses. The daemon writes that file again every five seconds, and
+without a fresh one the satellite does not open the microphone. While the chime plays, a press stops it, and a hold
+mutes the board's microphone rather than turning anything on.
+
 ## Muting the microphone
 
 Holding the button for `mute_hold_seconds` (3) mutes the board's PipeWire capture nodes: every program that records

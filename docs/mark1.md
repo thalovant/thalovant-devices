@@ -132,6 +132,7 @@ sudo thalovant-devices check
 | playing music | | a note, and "artist - title" scrolling when a track starts |
 | being found from the dashboard ([find and the wake word test](#find-and-the-wake-word-test)) | white, blinking | `HERE` |
 | in a wake word test | white; cyan for a try that would have woken it | `TEST`; a smile for such a try |
+| telling that the dashboard turned the microphone on (where `config remote mic-unmute on` allows it) | white and red in turn, for five seconds | `MIC ON` |
 | muted (the knob held, `mark1 mute`, or from the dashboard) | solid red | zipped lips |
 | **microphone may be open** (a mute that is not seen to hold) | red and amber in turn | `MIC ON?` |
 | **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |

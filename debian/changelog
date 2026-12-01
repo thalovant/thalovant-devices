@@ -1,3 +1,16 @@
+thalovant-devices (0.15.0) unstable; urgency=medium
+
+  * Where a speaker lets the dashboard turn on a microphone it muted
+    (thalovant-voice 0.13.6), the AIY lamps, a plain LED and the Mark 1
+    say so for five seconds.
+  * shows.json now says whether the board's own mute is wanted, so that the
+    satellite never opens a microphone over it; written again every five
+    seconds, and kept when the Mark 1's faceplate goes.
+  * While the chime before such an unmute plays, a press stops it and a hold
+    mutes the board.
+
+ -- Thalovant <hello@thalovant.com>  Tue, 01 Dec 2026 04:00:00 -0500
+
 thalovant-devices (0.14.0) unstable; urgency=medium
 
   * "Find my speaker" and the wake word test (thalovant-voice 0.13.5 or

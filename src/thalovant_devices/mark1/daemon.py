@@ -26,7 +26,7 @@ from typing import Any, Callable, Dict, Optional
 from .. import config as configuration
 from ..mute import KEEP_DIR, MicMute, satellite_instance
 from ..control import Actions, ControlClient
-from ..files import remove_shows, write_shows
+from ..files import SHOWS, SHOWS_EVERY, remove_shows, write_shows
 from ..runtime import Stopper, nothing_to_do, run_loop, setup_logging
 from ..state import StateReader
 from . import protocol, speechsync
@@ -140,7 +140,10 @@ class Mark1Service:
         self.director.schedule.fetch = self.actions.alarms
         #: Where to say what the face can show, once it has been drawn on; None: nowhere.
         self.shows_path = shows_path
-        self._said_shows = False
+        self._said_at: Optional[float] = None
+        self._said: tuple = ()
+        #: The face has been drawn on and its port has not gone since.
+        self._face = False
         self._socket_path = socket_path
         self._server: Optional[socketserver.BaseServer] = None
         self._last_reset = -RESET_EVERY
@@ -181,6 +184,7 @@ class Mark1Service:
         self._frame = (snap, now)
         # Before anything this tick does: a held knob or a press is judged with it.
         self.mute.remote(snap.mic_remote, snap.mic_remote_id)
+        self.mute.chiming(snap.mic_opening is not None)
         self.director.mic_remote = snap.mic_remote
         if self.director.rings(snap):
             # Before anything this tick does: an unmute asked in it may draw this frame, alarm and all.
@@ -215,17 +219,23 @@ class Mark1Service:
         self.director.mic_muted, self.director.mic_open = self.mute.shown()
         self.director.tick(snap, now)
         self.mute.drawn(self.director.shows_mute)
-        self._say_shows()
+        self._say_shows(now)
 
-    def _say_shows(self) -> None:
-        """While there is a face to draw on, and only then, the satellite is told what it can show."""
+    def _say_shows(self, now: float) -> None:
+        """The satellite is told what the face can show (nothing while there is none to draw on) and whether the
+        board's own mute is wanted, which it must hear whatever becomes of the faceplate. Again every few seconds."""
         if self.shows_path is None:
             return
-        if self.director.drew and not self._said_shows:
-            self._said_shows = write_shows(self.shows_path)
-        elif self._said_shows and not self.link.connected:
-            remove_shows(self.shows_path)
-            self._said_shows = False
+        if self.director.drew:
+            self._face = True
+        elif not self.link.connected:
+            self._face = False
+        said = (self._face, bool(self.mute.muted))
+        if said == self._said and self._said_at is not None and now - self._said_at < SHOWS_EVERY:
+            return
+        self._said_at = now
+        if write_shows(self.shows_path, mute=said[1], shows=SHOWS if said[0] else ()):
+            self._said = said
 
     def interval(self) -> float:
         return SPEAKING_TICK_SECONDS if self.director.speaking else TICK_SECONDS

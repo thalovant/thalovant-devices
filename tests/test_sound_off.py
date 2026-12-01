@@ -167,6 +167,9 @@ class Mute:
     def shown(self):
         return self.off, self.unsure
 
+    def chiming(self, playing):
+        pass
+
     def remote(self, muted, ident=""):
         pass
 

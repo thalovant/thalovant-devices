@@ -75,6 +75,8 @@ STALE_SECONDS = 6.0
 #: How long nothing is said of a dashboard mute after a hand asked to lift it: longer than the call may wait (5 s) and
 #: then take, tried twice (3 s each). Unanswered by then, it still stands and is shown again.
 LIFT_SECONDS = 12.0
+#: A hold begun this long after the chime before a dashboard unmute still answers it.
+CHIME_REACH = 0.5
 #: Where the daemons keep it (their systemd StateDirectory).
 KEEP_DIR = "/var/lib/thalovant-devices"
 #: The capture nodes that are the board's microphones: PipeWire names ALSA capture nodes like this, and a source
@@ -237,6 +239,10 @@ class MicMute:
         #: The dashboard muted the microphone (`remote`), since when this daemon has seen it so without a break, and
         #: until when nothing is said of it because it is being lifted.
         self.remote_muted = False
+        #: The chime before a dashboard unmute: playing now, since when, and when last seen.
+        self._chiming = False
+        self._chime_from: Optional[float] = None
+        self._chime_to = float("-inf")
         #: (since when, which mute): one value, since another thread reads both.
         self._standing: Optional[Tuple[float, str]] = None
         self._lifting_until = float("-inf")
@@ -318,6 +324,26 @@ class MicMute:
             self._lifting_until = float("-inf")
         self.remote_muted = bool(muted)
 
+    def chiming(self, playing: bool) -> None:
+        """Whether the state file says the chime before a dashboard unmute plays: said at
+        every frame, before anything that judges a hold."""
+        now = self._clock()
+        if playing:
+            if not self._chiming:
+                self._chime_from = now
+            self._chime_to = now
+        elif self._chiming:
+            self._chime_to = now
+        self._chiming = bool(playing)
+
+    def _met_chime(self, pressed: Optional[float]) -> bool:
+        """Whether a hold that began at `pressed` was going on, or began, while it chimed."""
+        if self._chime_from is None:
+            return False
+        began = self._clock() if pressed is None else pressed
+        end = self._clock() if self._chiming else self._chime_to
+        return began <= end + CHIME_REACH and self._clock() >= self._chime_from
+
     @property
     def lifting(self) -> bool:
         """A dashboard mute has just been asked to be lifted, and nothing has been heard of it."""
@@ -348,9 +374,14 @@ class MicMute:
         takes the lamp after this and before the microphone is open. Returns as `set`.
 
         With a mute from the dashboard standing, the same hold turns that on too, where it was on show from before
-        the press as well; where the board's own microphone is not muted, that is all it does."""
+        the press as well; where the board's own microphone is not muted, that is all it does.
+
+        A hold that meets the chime before a dashboard unmute only ever mutes."""
         latest = (self._clock() if pressed is None else pressed) - SEEN_SECONDS
+        met = self._met_chime(pressed)
         with self._lock:                    # decided and done in one: nothing is chosen on what was true before a wait
+            if met:
+                return self._choose(True)   # they heard it and put a hand on the board: no
             alarms = self._alarms           # before looking: one that comes from here on counts against opening
             visible = True
             if self._displayed:             # read to be muted is not enough: it was to be on show

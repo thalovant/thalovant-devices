@@ -20,7 +20,12 @@ from typing import Any
 log = logging.getLogger("thalovant.devices.files")
 
 #: What a daemon of this version can show when the satellite asks (`shows.json`).
-SHOWS = ("find", "wake_try")
+SHOWS = ("find", "wake_try", "mic_unmute")
+#: `shows.json` is written again this often: it carries the board's mute, which the satellite
+#: only goes by while it is fresh.
+SHOWS_EVERY = 5.0
+#: The folders a failed write has been said of.
+_unwritten: set = set()
 
 #: Where "regular files" are the kernel talking: reading some of them waits, or takes the message away.
 _KERNEL = ("/proc/", "/sys/")
@@ -42,22 +47,25 @@ def read_regular(path: Any, limit: int) -> bytes:
     return data
 
 
-def write_shows(path: Any) -> bool:
-    """Say what this daemon's light can show, for the satellite to read: it cannot tell a daemon's version. The
-    folder is the unit's own `RuntimeDirectory`; anybody may read the file."""
+def write_shows(path: Any, *, mute: bool = False, shows: Any = SHOWS) -> bool:
+    """Say what this daemon's light can show, for the satellite to read: it cannot tell a daemon's version. `mute`:
+    the board's own mute is wanted. The folder is the unit's own `RuntimeDirectory`; anybody may read the file."""
     part = "%s.part" % path
     try:
         os.makedirs(os.path.dirname(str(path)), mode=0o755, exist_ok=True)
         handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
         try:
             os.fchmod(handle, 0o644)                      # whatever the umask says
-            os.write(handle, json.dumps({"v": 1, "shows": list(SHOWS)}).encode("ascii"))
+            os.write(handle, json.dumps({"v": 1, "shows": list(shows), "mute": bool(mute)}).encode("ascii"))
         finally:
             os.close(handle)
         os.replace(part, str(path))
     except OSError as error:
-        log.warning("the satellite will not know what this light can show (%s)", error)
+        if str(path) not in _unwritten:                  # once: it is tried every few seconds
+            _unwritten.add(str(path))
+            log.warning("the satellite will not know what this light can show (%s)", error)
         return False
+    _unwritten.discard(str(path))
     return True
 
 
