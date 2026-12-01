@@ -140,6 +140,9 @@ class Snapshot:
     find: Optional[Tuple[str, float]] = None
     #: A wake word test is running: (which one, for how many seconds at most, how many tries would have woken it).
     wake_try: Optional[Tuple[str, float, int]] = None
+    #: The microphone was just turned on from the dashboard: (which time, for how many seconds to say so at most).
+    #: thalovant-voice 0.13.6.
+    mic_opened: Optional[Tuple[str, float]] = None
     raw: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
@@ -257,6 +260,7 @@ def parse(document: Any, *, alive: bool = True, serial: int = 0) -> Snapshot:
         mic_remote_id=_text(_dict(doc.get("mic")).get("id"))[:32],
         find=_asked(doc.get("find")),
         wake_try=_wake_try(doc.get("wake_try")),
+        mic_opened=_asked(doc.get("mic_opened")),
         raw=doc,
     )
 

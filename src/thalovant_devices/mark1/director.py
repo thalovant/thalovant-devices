@@ -20,6 +20,7 @@ What each part of the faceplate says:
             amber                  the hub is out of reach, or the satellite is down
             blinking yellow        something is waiting (an unread notification)
             pulsing amber          an alarm or a timer is ringing
+            white and red in turn  the microphone was just turned on from the dashboard (the mouth: MIC ON)
             white, blinking        "Find my speaker" (the mouth: HERE); with the microphone muted the eyes stay
                                    red and blink to a dim red, twice a second, beside the zipped lips
             white, open            a wake word test runs (the mouth: TEST); cyan and a smile: that try would
@@ -73,6 +74,8 @@ DARK: Rgb = (0, 0, 0)
 GREY: Rgb = (70, 65, 69)            # what Mycroft's own units turn to when they shut down
 WHITE: Rgb = (255, 255, 255)        # asked for from the dashboard: finding, and a wake word test
 
+#: The microphone turned on from the dashboard: white and red, each this long.
+OPENED_HALF_PERIOD = 0.5
 #: Finding: the eyes' half period, and that of a muted microphone's red eyes (down to this, never dark).
 FIND_HALF_PERIOD = 0.2
 FIND_MUTED_HALF_PERIOD = 0.25
@@ -812,6 +815,8 @@ class Director:
                 return EyesPlan(AMBER, base, "volume", self._volume_bars())
             return EyesPlan(RED, base, "notify", gap=AMBER)
         # Asked for: as bright as by day, and no passing signal over them.
+        if self.asked.opened:
+            return EyesPlan(WHITE, self.user_level, "notify", gap=MUTED_RED, half=OPENED_HALF_PERIOD)
         if self.asked.finding:
             return EyesPlan(WHITE, self.user_level, "notify", half=FIND_HALF_PERIOD)
         if self.asked.testing:
@@ -861,7 +866,7 @@ class Director:
 
     def _admit_text(self, snap: Snapshot, now: float) -> None:
         """Start the next queued text when the mouth is free for it."""
-        if self.asked.finding or self.asked.testing:
+        if self.asked.opened or self.asked.finding or self.asked.testing:
             return
         if self._text is not None:
             if snap.busy or self._alarm_active(snap):
@@ -910,6 +915,8 @@ class Director:
         if self.mic_open and (state != "speaking" or snap.sound_off):
             # Nothing waiting to be read comes before this; a timer in its last minute does.
             return final if final is not None else ("icon", "micopen")
+        if self.asked.opened:
+            return ("word", "MIC ON")
         if self.asked.finding:
             return ("word", "HERE")
         if self.asked.testing:
@@ -1158,7 +1165,7 @@ class Director:
     def _apply_mouth_level(self, now: float) -> None:
         if not self._effects:
             return
-        asked = self.asked.finding or self.asked.testing
+        asked = self.asked.opened or self.asked.finding or self.asked.testing
         wanted = (int(self.cfg.night.mouth_level) if self._night() and not (self._ringing or asked)
                   else MOUTH_DAY_LEVEL)
         if wanted != self._mouth_level or now - self._mouth_level_at >= MOUTH_LEVEL_EVERY:
@@ -1290,7 +1297,8 @@ class Director:
                                            and snap.alive and snap.state == "listening" and not snap.busy
                                            and snap.hub_connected is not False
                                            and not (self.mic_muted or self.mic_open)
-                                           and snap.find is None and snap.wake_try is None))
+                                           and snap.find is None and snap.wake_try is None
+                                           and snap.mic_opened is None))
         if self._mouth and self._mouth[0] in STILL_FACES and now - self._mouth_drawn_at >= REASSERT_SECONDS:
             self._mouth = None                 # the faceplate's menu may have blanked it; draw it again (no flash)
         self._animate_text(now)

@@ -260,7 +260,8 @@ class ShowsTests(unittest.TestCase):
                 self.assertTrue(files.write_shows(path))
             finally:
                 os.umask(old)
-            self.assertEqual(json.loads(Path(path).read_text()), {"v": 1, "shows": ["find", "wake_try"]})
+            self.assertEqual(json.loads(Path(path).read_text()),
+                             {"v": 1, "shows": ["find", "wake_try", "mic_unmute"], "mute": False})
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
             files.remove_shows(path)
             files.remove_shows(path)
@@ -390,6 +391,87 @@ class FaceTests(unittest.TestCase):
         dim = b.director._eyes.level
         b.advance(0.5, b.snap(wake_try=TEST))
         self.assertGreater(b.director._eyes.level, dim)
+
+OPENED = {"id": "o1", "seconds": 5}
+
+
+class OpenedTests(unittest.TestCase):
+    def test_read_and_timed(self):
+        self.assertEqual(snap(mic_opened=OPENED).mic_opened, ("o1", 5.0))
+        self.assertIsNone(snap().mic_opened)
+        self.assertIsNone(snap(alive=False, mic_opened=OPENED).mic_opened)
+        asked = indicator.Asked()
+        asked.look(snap(mic_opened=OPENED), 0.0)
+        self.assertTrue(asked.opened)
+        asked.look(snap(mic_opened=OPENED), 5.0)
+        self.assertFalse(asked.opened)
+
+    def test_before_all_but_an_alarm_and_the_mutes_lights(self):
+        def mode(extras=True, alarms=None, **muted):
+            extra = dict(mic_opened=OPENED, find=FIND, wake_try=TEST)
+            if alarms:
+                extra["alarms"] = alarms
+            asked = indicator.Asked()
+            asked.look(snap(**extra), 0.0)
+            return indicator.mode_for(snap(**extra), wakeword_only=False, extras=extras, asked=asked, **muted)
+
+        self.assertEqual(mode(), indicator.OPENED)
+        self.assertEqual(mode(extras=False), indicator.OPENED)
+        self.assertEqual(mode(alarms=RINGING), indicator.ALARM)
+        self.assertEqual(mode(mic_open=True), indicator.MIC_OPEN)
+        self.assertEqual(mode(muted=True), indicator.MUTED_FIND)
+
+    def test_the_patterns(self):
+        lit = [indicator.brightness(indicator.OPENED, ms / 1000.0, pulse=False) for ms in range(50, 1000, 100)]
+        self.assertEqual(lit, [1] * 8 + [0] * 2)
+        driver = Driver()
+        lamp = lamps.RgbLamp(driver)
+        for step in range(100):
+            lamp.show(indicator.OPENED, step / 50.0, pulse=False, color=(0, 255, 0))
+        self.assertEqual([rgb for _, rgb, _ in driver.written],
+                         [(255, 255, 255), (255, 0, 0), (255, 255, 255), (255, 0, 0)])
+        with tempfile.TemporaryDirectory() as tmp:
+            led = Path(tmp)
+            (led / "multi_index").write_text("red green blue\n")
+            (led / "max_brightness").write_text("255\n")
+            for name in ("multi_intensity", "brightness"):
+                (led / name).write_text("0")
+            lamp = lamps.MulticolorLamp(tmp)
+            for at, colour in ((0.1, "255 255 255"), (0.6, "255 0 0"), (0.9, "255 0 0")):
+                lamp.show(indicator.OPENED, at, pulse=False, color=(0, 255, 0))
+                self.assertEqual(((led / "multi_intensity").read_text(), (led / "brightness").read_text()),
+                                 (colour, "255"))
+
+    def test_the_file_says_when_the_boards_mute_is_wanted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "shows.json"
+            cfg, _ = config.validate({"aiy": {}})
+            mute = FakeMute()
+            service = lamps.IndicatorService(cfg.aiy, Lamp(), Path("/nowhere/s"), Path("/nowhere/c"),
+                                             actions=FakeActions(), mute=mute)
+            service.shows = path
+            service._say_shows()
+            for wanted in (True, False):
+                mute.muted = wanted
+                service.tick(snap(), 1.0)
+                self.assertIs(json.loads(path.read_text())["mute"], wanted)
+
+
+@needs_firmware
+class OpenedFaceTests(unittest.TestCase):
+    def test_white_and_red_eyes_and_mic_on(self):
+        b = Bench()
+        b.advance(2.5, b.snap())
+        s = b.snap(mic_opened=OPENED)
+        seen = set()
+        for _ in range(30):
+            b.advance(0.05, s)
+            seen.add(frozenset(b.eye_colours()))
+        self.assertEqual(b.director._mouth, ("word", "MIC ON"))
+        self.assertIn(frozenset({pack(d.WHITE)}), seen)
+        self.assertIn(frozenset({pack(d.MUTED_RED)}), seen)
+        b.advance(6.0, s)
+        self.assertEqual(b.director._eyes.color, d.BRAND)
 
 
 if __name__ == "__main__":

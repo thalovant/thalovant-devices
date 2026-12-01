@@ -17,6 +17,8 @@ done on the Thalovant satellite's state file instead, and shared by both devices
     volume   the volume has just changed: as bright as it is loud
     timer    a timer runs: a short dim blink every five seconds, every second at the end (a waiting
              notification keeps the lamp until those last seconds)
+    opened   the microphone was just turned on from the dashboard (where the speaker allows that): long flashes,
+             a short dark between them (white and red in turn on an RGB lamp), for the five seconds it is said
     find     "Find my speaker" was asked for: four quick flashes and a pause (white blinking on an RGB lamp),
              through everything but a ringing alarm and the microphone's lights
     testing  a wake word test runs: a slow low breath (white on an RGB lamp)
@@ -63,10 +65,11 @@ STARTING, ERROR, VOLUME, TIMER = "starting", "error", "volume", "timer"
 SOUND_OFF = "soundoff"
 MIC_OPEN = "micopen"
 FIND, MUTED_FIND, TESTING, HIT = "find", "mutedfind", "testing", "hit"
+OPENED = "opened"
 #: The modes that say the microphone is muted.
 MUTED_MODES = (MUTED, MUTED_FIND)
 #: Asked for by somebody: nothing passing draws over them.
-ASKED_MODES = (FIND, MUTED_FIND, TESTING, HIT)
+ASKED_MODES = (OPENED, FIND, MUTED_FIND, TESTING, HIT)
 #: Signals nobody needs bright at night, and how bright (as the eye sees it) night dimming still leaves them: under
 #: this a single LED's blink is hardly there.
 QUIET_AT_NIGHT = (STARTING, OFFLINE, NOTIFY, TIMER, SOUND_OFF)
@@ -138,6 +141,10 @@ FIND_RGB_PERIOD = 0.4
 #: A muted microphone's light while its speaker is found: full, and this low, this often.
 FIND_MUTED_PERIOD = 0.5
 FIND_MUTED_LOW = 0.25
+#: The microphone turned on from the dashboard: on this share of each period (one colour), or one colour of two for
+#: half of it each (RGB).
+OPENED_PERIOD = 1.0
+OPENED_LIT = 0.8
 #: A wake word test: a breath between these, and a try that would wake it, full for this long.
 TEST_SECONDS = 1.2
 TEST_LOW, TEST_HIGH = 0.15, 0.5
@@ -153,12 +160,17 @@ class Asked:
 
     def __init__(self, hit_seconds: float = HIT_SECONDS) -> None:
         self.hit_seconds = hit_seconds
-        self.finding = self.testing = self.hit = False
+        self.finding = self.testing = self.hit = self.opened = False
+        self._opened = ""
+        self._opened_end = 0.0
         self._find = self._test = ""
         self._find_end = self._test_end = self._hit_end = 0.0
         self._hits = 0
 
     def look(self, snap: Snapshot, now: float) -> None:
+        if snap.mic_opened is not None and snap.mic_opened[0] != self._opened:
+            self._opened, self._opened_end = snap.mic_opened[0], now + snap.mic_opened[1]
+        self.opened = snap.mic_opened is not None and now < self._opened_end
         if snap.find is not None and snap.find[0] != self._find:
             self._find, self._find_end = snap.find[0], now + snap.find[1]
         self.finding = snap.find is not None and now < self._find_end
@@ -179,6 +191,11 @@ def find_flashes(t: float) -> float:
     return 1.0 if phase < flashing and int(phase / FIND_FLASH + 1e-6) % 2 == 0 else 0.0
 
 
+def opened_colour(t: float) -> "Tuple[int, int, int]":
+    """The RGB lamp's colour `t` seconds into saying that the microphone was turned on."""
+    return OPENED_COLOURS[0] if (t % OPENED_PERIOD) < OPENED_PERIOD / 2.0 else OPENED_COLOURS[1]
+
+
 def find_blink(t: float) -> float:
     """The RGB lamp's finding pattern: 1.0 or 0.0."""
     return 1.0 if (t % FIND_RGB_PERIOD) < FIND_RGB_PERIOD / 2.0 else 0.0
@@ -195,6 +212,8 @@ def mode_for(snap: Snapshot, *, wakeword_only: bool, extras: bool, muted: bool =
         return MUTED_FIND if asked is not None and asked.finding else MUTED
     if mic_open:
         return MIC_OPEN                  # and still more that it may not be
+    if asked is not None and asked.opened:
+        return OPENED                    # somebody elsewhere turned it on: the room is told before all else
     if asked is not None and asked.finding:
         return FIND
     if asked is not None and asked.testing:
@@ -238,6 +257,8 @@ def brightness(mode: str, t: float, *, pulse: bool, fade_from: float = 0.0) -> f
         return MUTED_BRIGHTNESS if (t % FIND_MUTED_PERIOD) < FIND_MUTED_PERIOD / 2.0 else FIND_MUTED_LOW
     if mode == FIND:
         return find_flashes(t)
+    if mode == OPENED:
+        return 1.0 if (t % OPENED_PERIOD) < OPENED_PERIOD * OPENED_LIT else 0.0
     if mode == TESTING:
         return _wave(t, TEST_SECONDS, TEST_LOW, TEST_HIGH)
     if mode == HIT:
@@ -314,6 +335,7 @@ TIMER_RGB: Tuple[int, int, int] = (0, 160, 255)
 WAKE_RGB: Tuple[int, int, int] = (255, 255, 255)
 MUTED_RGB: Tuple[int, int, int] = (255, 0, 0)
 #: Asked for from the dashboard.
+OPENED_COLOURS: Tuple[Tuple[int, int, int], Tuple[int, int, int]] = ((255, 255, 255), (255, 0, 0))
 FIND_RGB: Tuple[int, int, int] = (255, 255, 255)
 TEST_RGB: Tuple[int, int, int] = (255, 255, 255)
 #: The Mark 1's listening cyan: "it would have woken".

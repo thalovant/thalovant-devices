@@ -141,6 +141,7 @@ class Mark1Service:
         #: Where to say what the face can show, once it has been drawn on; None: nowhere.
         self.shows_path = shows_path
         self._said_shows = False
+        self._said_mute = False
         self._socket_path = socket_path
         self._server: Optional[socketserver.BaseServer] = None
         self._last_reset = -RESET_EVERY
@@ -221,8 +222,10 @@ class Mark1Service:
         """While there is a face to draw on, and only then, the satellite is told what it can show."""
         if self.shows_path is None:
             return
-        if self.director.drew and not self._said_shows:
-            self._said_shows = write_shows(self.shows_path)
+        wanted = bool(self.mute.muted)
+        if self.director.drew and (not self._said_shows or wanted != self._said_mute):
+            self._said_shows = write_shows(self.shows_path, mute=wanted)
+            self._said_mute = wanted
         elif self._said_shows and not self.link.connected:
             remove_shows(self.shows_path)
             self._said_shows = False
