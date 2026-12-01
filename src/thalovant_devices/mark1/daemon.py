@@ -125,7 +125,8 @@ class Mark1Service:
         #: The microphone's mute: asked by `mark1 mute`, or by a firmware that reports a held knob.
         self.mute = mute if mute is not None else MicMute(lambda: _owner(state_path), Path(KEEP_DIR) / "mute-mark1",
                                                           tell=self.actions.mic,
-                                                          satellite=lambda: satellite_instance(control_path))
+                                                          satellite=lambda: satellite_instance(control_path),
+                                                          lift=self.actions.lift_mic)
         self.mute.opening = self._show_opening
         self.mute.drawn(False)                      # there is a face, and it has not said muted yet
         #: What this tick is drawing from.
@@ -172,6 +173,9 @@ class Mark1Service:
 
     def tick(self, snap: Any, now: float) -> None:
         self._frame = (snap, now)
+        # Before anything this tick does: a held knob or a press is judged with it.
+        self.mute.remote(snap.mic_remote, snap.mic_remote_id)
+        self.director.mic_remote = snap.mic_remote
         if self.director.rings(snap):
             # Before anything this tick does: an unmute asked in it may draw this frame, alarm and all.
             self.mute.drawn(False)
@@ -246,6 +250,7 @@ class Mark1Service:
         if name == "status":
             muted, may_be_open = self.mute.shown()
             return {"ok": True, **d.status(), "muted": muted, "mic_may_be_open": may_be_open,
+                    "muted_from_dashboard": self.mute.remote_muted,
                     "writes": self.link.writes, "reconnects": self.link.reconnects,
                     "resends": self.link.resends, "fallbacks": self.link.fallbacks}
         if name == "text":
@@ -267,7 +272,8 @@ class Mark1Service:
                 return {"ok": False, "error": "mute is on, off or toggle"}
             done = self.mute.toggle() if wanted == "toggle" else self.mute.set(wanted == "on")
             if done:
-                return {"ok": True, "muted": self.mute.muted}
+                asked = {"dashboard_mute": "asked"} if self.mute.remote_muted and self.mute.lifting else {}
+                return {"ok": True, "muted": self.mute.muted, **asked}
             return {"ok": False, "error": "PipeWire did not take it" + (
                 ": the microphone may be open" if self.mute.muted else "")}
         if name == "raw":

@@ -998,6 +998,9 @@ class FakeMute:
     def shown(self):
         return self.off, self.unsure
 
+    def remote(self, muted, ident=""):
+        pass
+
     def drawn(self, muted):
         pass
 

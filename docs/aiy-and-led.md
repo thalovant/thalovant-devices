@@ -25,7 +25,7 @@ Holding the button mutes the microphone, and holding it again unmutes it
 | thinking | a quick pulse, 0.9 s (blue on the Bonnet: `thinking_color`) |
 | speaking | moving with the sound, bright on the loud parts, dim in the gaps (teal on the Bonnet: `speaking_color`); without the satellite's speech timeline a slow breath |
 | waiting | off, after a 0.4 s fade |
-| muted (the button held for 3 s) | solid, red on the Bonnet, until held again (an alarm still blinks) |
+| muted (the button held for 3 s, or from the dashboard) | solid, red on the Bonnet, until held again (an alarm still blinks) |
 | the microphone may be open: a mute that is not seen to hold | two quick flashes a second, orange on the Bonnet (one flash a second with Google's own driver, `aiy.sysfs`; an alarm still blinks) |
 | silent: the volume is muted or at zero | a steady dim light, purple on the Bonnet, for as long as that lasts; other signals blink over it ([sound off](#sound-off)) |
 | ringing an alarm or a timer (`extras`) | blinking, red on the Bonnet |
@@ -86,6 +86,24 @@ through PipeWire then hears silence (one that opens the ALSA device itself is no
 * **The satellite is told** when a mute is seen to take, at a start of the board or of the satellite too: it plays its
   two notes then (`sounds: mute_sound` in its settings), and does not measure its room on a silent microphone. Where
   it does not answer, it is sent again every ten seconds, six times in all.
+
+### Muted from the dashboard
+
+The dashboard can mute a satellite's microphone, never turn it on. That mute is the satellite's own (it hears silence;
+the board's capture nodes are not touched) and is said in its state file (`mic.remote`, thalovant-voice 0.13.4 or newer;
+an older one says nothing, and the lamp shows nothing).
+
+* The lamp is the muted one, solid, red on the Bonnet. A press starts no turn.
+* **One hold of three seconds turns the microphone on**, under the same rule as the board's own mute: only if the lamp
+  was already solid when you pressed (for a second or more, and without a break while you held it). Otherwise the hold
+  mutes the board's microphone as well, and the next one turns both on.
+* With both mutes standing, one such hold turns both on. A hold that began before the dashboard's mute was shown turns
+  on only the board's own; the lamp stays solid.
+* The satellite is asked once, there and then, about the mute the lamp showed (one made from the dashboard since is
+  another, and stays). If it does not answer, the lamp is solid again within about twelve seconds: hold again, or run `thalovant-voice config mic on` on the computer. A start of the daemon, of the satellite or of the board
+  never turns it on.
+* A plain LED (`led`), and an AIY button with `mute_hold_seconds: 0` or `button: none`, show it and cannot lift it:
+  `thalovant-voice config mic on`.
 
 ## Sound off
 

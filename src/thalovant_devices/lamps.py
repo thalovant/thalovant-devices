@@ -255,6 +255,8 @@ class IndicatorService:
         self.button_action = button_action
         #: The microphone's mute (`mute.MicMute`), when holding the button may use it.
         self.mute = mute
+        #: The dashboard muted the microphone, as the satellite's state file last said.
+        self._remote_muted = False
         #: The satellite's speech timeline (`SpeechSync`): while it speaks the lamp moves with the sound.
         self.voice = voice
         self._envelope = 0.0
@@ -304,7 +306,8 @@ class IndicatorService:
         """The button was pressed (called from the button's own thread)."""
         if self.button_action == "none":
             return
-        if self.mute is not None and (self.mute.muted or self.mute.off) and self.button_action in ("action", "listen"):
+        muted = self._remote_muted or (self.mute is not None and (self.mute.muted or self.mute.off))
+        if muted and self.button_action in ("action", "listen"):
             # Muted, or meant to be: no turn is started. A press still silences what rings or talks.
             (self.actions.press if self.mode == indicator.ALARM else self.actions.stop)()
             return
@@ -314,13 +317,16 @@ class IndicatorService:
             self._flash_until = self._mono() + self.PRESS_FLASH
 
     def tick(self, snap: Snapshot, now: float) -> None:
+        self._remote_muted = snap.mic_remote
         if self.mute is not None:
+            self.mute.remote(snap.mic_remote, snap.mic_remote_id)
             if self.cfg.extras and snap.alarm_ringing is not None and not snap.alarm_paused:
                 # First: a hold judged from here on finds nothing on show, and a try that `keep` starts counts it.
                 self.mute.drawn(False)
                 self.mute.alarm()
             self.mute.keep()
-        muted, mic_open = self.mute.shown() if self.mute is not None else (False, False)
+        # Without a button that mutes (a plain LED, a hold switched off) a dashboard mute is still shown.
+        muted, mic_open = self.mute.shown() if self.mute is not None else (snap.mic_remote, False)
         mode = indicator.mode_for(snap, wakeword_only=self.cfg.wakeword_only, extras=self.cfg.extras,
                                   muted=muted, mic_open=mic_open)
         if (mode in (indicator.OFF, indicator.STARTING, indicator.SOUND_OFF) and now < self._flash_until

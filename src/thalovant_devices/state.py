@@ -129,6 +129,11 @@ class Snapshot:
     media: Optional[Dict[str, Any]] = None
     #: {"kind","percent","seq","at"} of the last volume change the device made, or None.
     volume_event: Optional[Dict[str, Any]] = None
+    #: The microphone was muted from the dashboard (`mic.remote`, thalovant-voice 0.13.4; False on an older one and
+    #: on a satellite that is not running).
+    mic_remote: bool = False
+    #: Which dashboard mute that is (`mic.id`): a lift names it.
+    mic_remote_id: str = ""
     raw: Dict[str, Any] = field(default_factory=dict, compare=False, repr=False)
 
     @property
@@ -225,6 +230,8 @@ def parse(document: Any, *, alive: bool = True, serial: int = 0) -> Snapshot:
         now_playing=_dict(music.get("now_playing")) or None,
         media=_dict(_dict(doc.get("media")).get("playing")) or None,
         volume_event=event if isinstance(event, dict) else None,
+        mic_remote=_dict(doc.get("mic")).get("remote") is True,
+        mic_remote_id=_text(_dict(doc.get("mic")).get("id"))[:32],
         raw=doc,
     )
 
