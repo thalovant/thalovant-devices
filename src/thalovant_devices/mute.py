@@ -240,6 +240,8 @@ class MicMute:
         #: (since when, which mute): one value, since another thread reads both.
         self._standing: Optional[Tuple[float, str]] = None
         self._lifting_until = float("-inf")
+        #: How many lifts have been asked: only the latest one's answer counts.
+        self._lifts = 0
         #: A push that opens the board's own microphone is under way.
         self._opening_now = False
         #: Called when an unmute begins, before anything that could let sound through: a display that is only drawn
@@ -390,16 +392,20 @@ class MicMute:
         def still() -> bool:
             return alarms is None or self._alarms == alarms
 
+        self._lifts += 1
+        asked = self._lifts
         self._lifting_until = self._clock() + LIFT_SECONDS
         self._show_opening()                                 # nothing says muted before it can be heard
         if not still():
             log.warning("an alarm began before the dashboard's mute was lifted: it stays")
             self._lifting_until = float("-inf")
             return False
-        self.lift(self._lifted, ident, still)
+        self.lift(lambda lifted: self._lifted(lifted, asked), ident, still)
         return True
 
-    def _lifted(self, lifted: bool) -> None:
+    def _lifted(self, lifted: bool, asked: int) -> None:
+        if asked != self._lifts:
+            return                  # an earlier request, answered late: the newer one has its own window
         if lifted:
             log.info("the microphone, muted from the dashboard, is on again")
             return

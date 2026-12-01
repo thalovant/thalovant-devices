@@ -167,6 +167,24 @@ class HoldTests(Case):
         service.button_up()
         self.assertEqual((self.satellite.asked, self.satellite.remote), ([], True))
 
+    def test_an_earlier_lift_that_fails_late_leaves_the_newer_one_alone(self):
+        queued = []
+        self.mute.lift = lambda done, ident, still: queued.append(done)
+        service = self.muted_from_the_dashboard()
+        self.hold(service)
+        self.satellite.ident = "second"                               # muted again while the first is on its way
+        self.look(service)
+        self.hold(service)
+        self.assertEqual(len(queued), 2)
+        queued[0](False)                                              # the first one's no, late
+        self.assertTrue(self.mute.lifting)
+        self.look(service, 0.5)
+        self.assertNotEqual(self.shown(), indicator.MUTED)
+        with self.assertLogs("thalovant.devices.mute", level="WARNING"):
+            queued[1](False)
+        self.look(service, 0.5)
+        self.assertEqual(self.shown(), indicator.MUTED)
+
     def test_an_alarm_after_the_call_was_queued_stops_it(self):
         queued = []
         self.mute.lift = lambda done, ident, still: queued.append((done, still))
