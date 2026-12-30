@@ -589,6 +589,16 @@ class MessageTests(unittest.TestCase):
             b.advance(1.0, b.snap("listening", last_reply={"text": long_text, "at": 9.0}))
             self.assertEqual(b.mouth_state() == "text", expect_text, mode)
 
+    def test_simple_mode_shows_long_replies_unless_disabled(self):
+        reply = {"text": "The next train leaves at a quarter past ten.", "at": 9.0}
+        for mode, visible in (("short", True), ("off", False)):
+            b = Bench(mark1={"simple_mode": True, "messages": {"replies": mode}})
+            b.advance(2.5, b.snap("listening"))
+            b.advance(1.0, b.snap("speaking", last_reply=reply))
+            self.assertNotEqual(b.mouth_state(), "text")
+            b.advance(1.0, b.snap("listening", last_reply=reply))
+            self.assertEqual(b.mouth_state() == "text", visible, mode)
+
     def test_a_turn_cuts_a_scrolling_message(self):
         b = Bench()
         b.advance(2.5, b.snap("listening"))
