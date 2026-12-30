@@ -135,6 +135,7 @@ SCHEMA: Dict[str, Any] = {
     "user": Field("str", "", nullable=True),
     "state_dir": Field("path", None, nullable=True),
     "mark1": {
+        "simple_mode": Field("bool", False),
         "enabled": Field("str", "auto", choices=("auto", "true", "false")),
         "port": Field("str", "/dev/ttyAMA0"),
         "rate": Field("int", 9600, lo=1200, hi=115200),

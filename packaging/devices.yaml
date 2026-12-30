@@ -9,6 +9,7 @@
 # state_dir: /var/lib/thalovant/state/thalovant
 
 mark1:                           # the Mycroft Mark 1 faceplate
+  # simple_mode: false           # scroll longer answers too, unless messages.replies is off
   enabled: auto                  # auto: when the serial port exists | true | false
   # port: /dev/ttyAMA0           # or socket://127.0.0.1:5555 for the virtual faceplate
   # rate: 9600                   # the line's speed at start

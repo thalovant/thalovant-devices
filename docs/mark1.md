@@ -137,6 +137,15 @@ sudo thalovant-devices check
 | **microphone may be open** (a mute that is not seen to hold) | red and amber in turn | `MIC ON?` |
 | **sound off** (volume muted, or turned to zero) | purple; with a signal waiting, its colour taking turns with purple | a crossed-out speaker (beside the offline mark when out of reach); with the microphone muted too: red eyes, zipped lips and the speaker |
 
+**Simple Mode** is optional. Set `simple_mode: true` under `mark1` in
+`/etc/thalovant/devices.yaml` and restart the Mark 1 daemon. After speech ends,
+the faceplate scrolls the same answer even when it exceeds 24 characters.
+The normal `messages.max_chars` limit, alarms and privacy choices still
+apply. Set `messages.replies: "off"` to prevent scrolling answers in either
+mode. The big button, volume and mute controls stay the same. To also use
+spoken help and repeat commands, enable `speech.simple_mode` in Voice’s
+`voice.yaml`.
+
 Besides the states:
 
 * **Time.** `mouth.idle: clock` keeps the time on the mouth (24 hour, or 12 hour with a small A or P,

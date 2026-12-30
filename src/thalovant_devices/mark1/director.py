@@ -772,7 +772,9 @@ class Director:
                 self._last_reply_at = at
                 mode = cfg.replies
                 if mode != "off" and text:
-                    if mode == "all" or len(protocol.sanitize_text(text)) <= SHORT_REPLY:
+                    # Simple Mode scrolls longer answers as well, still
+                    # respecting "off", the character cap and alarm priority.
+                    if self.cfg.simple_mode or mode == "all" or len(protocol.sanitize_text(text)) <= SHORT_REPLY:
                         self.offer_text(text, source="reply", now=now, repeat=1)
 
     # ------------------------------------------------------------------------------------------
